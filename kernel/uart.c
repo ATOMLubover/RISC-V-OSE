@@ -1,5 +1,4 @@
 #include "memlayout.h"
-#include "defs.h"
 
 #define Reg(reg) ((volatile unsigned char *)(UART0 + (reg)))
 

@@ -18,10 +18,8 @@ void start()
     }
 
 
+    // 初始化 UART
     uart_init();
-
-    // 调用 UART 打印字符串
-    uart_puts( "Hello, OS!\n" );
 
     main();
 }

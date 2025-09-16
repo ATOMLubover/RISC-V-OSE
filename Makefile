@@ -15,7 +15,9 @@ KERNEL_SRCS = \
 	kernel/entry.S \
 	kernel/start.c \
 	kernel/uart.c \
-	test.c
+	kernel/console.c \
+	kernel/printf.c \
+	main.c
 
 # 目标文件
 OBJS = $(patsubst %.S,%.o,$(patsubst %.c,%.o,$(KERNEL_SRCS)))

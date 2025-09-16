@@ -1,0 +1,7 @@
+{
+  "files.associations": {
+    "*.hpp": "cpp",
+    "ratio": "c",
+    "stdint.h": "c"
+  }
+}
