@@ -10,7 +10,7 @@
 // 10001000 -- virtio disk 
 // 80000000 -- qemu's boot ROM loads the kernel here,
 //             then jumps here.
-// unused RAM after 80000000.
+// unused RAM after 80008000.
 
 // the kernel uses physical memory thus:
 // 80000000 -- entry.S, then kernel text and data

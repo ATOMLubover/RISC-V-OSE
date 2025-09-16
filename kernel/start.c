@@ -9,6 +9,7 @@ void main();
 // 在 .bss 段中分配一份足够大的空间作为栈空间而已
 __attribute__( ( aligned( 16 ) ) ) char stack0[ 4096 ];
 
+/// @brief 内核入口函数，完成各种组件初始化，然后调用 main
 void start()
 {
     // 清零 .bss 段
@@ -16,7 +17,6 @@ void start()
     {
         *p = 0;
     }
-
 
     // 初始化 UART
     uart_init();

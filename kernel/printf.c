@@ -3,8 +3,13 @@
 
 extern void console_putc( char c );
 
+/// @brief 十六进制数字字符表，用于整数快速查表转字符串
 static char HEX_DIGITS[] = "0123456789ABCDEF";
 
+/// @brief 同步地调用 console_putc 输出一个整数，支持 2~16 进制
+/// @param num 待输出的整数
+/// @param base 该整数的输出进制（与内存中存储的进制无关）
+/// @param is_signed 该整数是否为有符号数，如果 num 为复数则该参数无效
 static void print_number( long long num, int base, int is_signed )
 {
     if ( base < 2 || base > 16 )
@@ -43,7 +48,9 @@ static void print_number( long long num, int base, int is_signed )
         console_putc( buf[ idx ] );
 }
 
-// 由于是单线程，所以忽略线程安全问题
+/// @brief 单线程的格式化输出函数，支持 %d, %x, %c, %s 和 %%
+/// @param fmt 待输出的格式化字符串
+/// @param args... 具体的参数
 void printf( const char* fmt, ... )
 {
     va_list args;

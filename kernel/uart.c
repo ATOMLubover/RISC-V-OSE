@@ -21,6 +21,7 @@
 #define ReadReg(reg) (*(Reg(reg)))
 #define WriteReg(reg, v) (*(Reg(reg)) = (v))
 
+/// @brief 初始化 UART
 void uart_init( void )
 {
     // 暂时不考虑以下内存式寄存器的细节
@@ -35,6 +36,8 @@ void uart_init( void )
     // 这里把 spinlock 初始化也删掉了
 }
 
+/// @brief 通过 UART 发送一个字符
+/// @param c 待发送字符
 void uart_putc( char c )
 {
     // 这个地方把所有的错误处理全部删掉了，暂时不处理
@@ -46,6 +49,8 @@ void uart_putc( char c )
     WriteReg( THR, c );
 }
 
+/// @brief 通过 UART 发送一个字符串，底层调用 uart_putc
+/// @param s 待发送字符串
 void uart_puts( char* s )
 {
     while ( *s )
