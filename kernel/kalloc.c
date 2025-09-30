@@ -30,6 +30,7 @@ addr memset( addr dst, char c, u64 size )
 
     return dst;
 }
+
 /// @brief free_page 将一页物理内存（以 pa 起始的 PAGE_SIZE 字节）回收到内存分配器中
 /// @param pa 物理内存的起始地址
 void free_page( addr pa )
@@ -82,16 +83,19 @@ addr alloc_page()
 {
     struct free_block* b;
 
-    b = kmem.head;
-
-    if ( b )
+    if ( ( b = kmem.head ) == 0 )
     {
-        // 如果还有空闲内存，则为 kmem 后移一个 entry
-        kmem.head = b->next;
+        printf( "alloc_page: out of memory\n" );
 
-        // 将该页内存置 1，防止有残留数据
-        memset( b, 5, PAGE_SIZE );
+        return 0;
     }
+
+    // 如果还有空闲内存，则为 kmem 后移一个 entry
+    kmem.head = b->next;
+
+    // 将该页内存置 5，防止有残留数据和野指针
+    memset( b, 5, PAGE_SIZE );
+
 
     return ( addr ) b;
 }

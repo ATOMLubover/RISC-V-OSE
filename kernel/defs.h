@@ -5,10 +5,10 @@ typedef unsigned long long u64;
 
 typedef void* addr;
 
-/// @brief pgtbl_addr 表示页表的起始地址
-typedef addr pgtbl_addr;
 /// @brief pgtbl_entry 表示页表项
 typedef u64 pgtbl_entry;
+/// @brief pgtbl_addr 表示页表的起始地址
+typedef pgtbl_entry* pgtbl_addr;
 
 #define PAGE_SIZE 4096
 

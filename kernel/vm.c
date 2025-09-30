@@ -7,7 +7,7 @@ extern char etext[];
 /// @brief kernel_pgtbl 是内核的根页表
 pgtbl_addr kernel_pgtbl;
 
-int initialized = 0;
+int pagetbl_cnt = 0;
 
 /// @brief 遍历页表 pg_tbl，找到虚拟地址 va 对应的页表项
 /// @brief 如果中间的页表不存在且 alloc 非 0，则分配新的页表
@@ -36,7 +36,8 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
 
         if ( *p_pte & PTE_V )
         {
-            //printf( "PTE value valid: %x\n", *p_pte );
+            // printf( "walk pte valid: %x, va: %x, level: %d, pte2pa: %x\n",
+            //     *p_pte, va, level, PTE2PA( *p_pte ) );
 
             // PTE_V 位为 1，表示该页表项有效，继续向下查找
             pgtbl = ( pgtbl_addr ) PTE2PA( *p_pte );
@@ -49,19 +50,21 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
         // PTE_V 位为 0，表示该页表项无效，尝试分配
         if ( ( alloc == 0 ) || ( pgtbl = ( pgtbl_addr ) alloc_page() ) == 0 )
         {
-            //printf( "walk alloc failed\n" );
+            printf( "walk alloc failed for alloc: %d, pgtbl: %x, level: %d\n",
+                alloc, pgtbl, level );
 
             // 不允许分配新页表，或者分配失败，返回 0
             return 0;
         }
 
-        //printf( "walk alloc new pgtbl: %x\n", pgtbl );
+        // printf( "walk alloc new pgtbl at: %x, level: %d, page_cnt = %d\n",
+        //     pgtbl, level, ++pagetbl_cnt );
 
         // 分配到的新页表的内存必须清零
         memset( pgtbl, 0, PAGE_SIZE );
 
         // 将新分配的页内存的物理地址写入该页表项，并设置 PTE_V 位为 1
-        *p_pte = PA2PTE( pgtbl ) | PTE_V;
+        *p_pte = ( PA2PTE( pgtbl ) | PTE_V );
     }
 
     return &pgtbl[ PX( 0, va ) ];
@@ -125,6 +128,8 @@ int map_pages( pgtbl_addr pgtbl, addr va, u64 size, addr pa, int perm )
             panic( "mappages: remap" );
         }
 
+        // printf( "newly mapped va %x\n", curr_va );
+
         // 将物理地址 pa 和权限 perm 写入该页表项，并设置 PTE_V 位为 1
         *p_new_pte = PA2PTE( curr_pa ) | perm | PTE_V;
 
@@ -135,6 +140,7 @@ int map_pages( pgtbl_addr pgtbl, addr va, u64 size, addr pa, int perm )
 
         curr_va += PAGE_SIZE;
         curr_pa += PAGE_SIZE;
+
     } while ( 1 );
 
     return 0;
@@ -179,7 +185,7 @@ pgtbl_addr kvm_make( void )
         PTE_R | PTE_W
     );
 
-    printf( "UART mapped.\n" );
+    //printf( "UART mapped.\n" );
 
     // 初始化 kernel text 段，只读、可执行
     kvm_map(
@@ -188,16 +194,18 @@ pgtbl_addr kvm_make( void )
         PTE_R | PTE_X
     );
 
-    printf( "Kernel text mapped.\n" );
+    //printf( "Kernel text mapped.\n" );
 
     // 初始化 kernel data 段，可读写
+    // NOTICE: 恒等映射 PHTSTOP - etext，则物理内存不够
+    // 因此，修改 kmem_init 使其匹配虚拟内存的大小
     kvm_map(
         kpgtbl, ( addr ) etext, ( addr ) etext,
         PHYSTOP - ( u64 ) etext,
         PTE_R | PTE_W
     );
 
-    printf( "Kernel data mapped.\n" );
+    //printf( "Kernel data mapped.\n" );
 
     return kpgtbl;
 }
@@ -207,6 +215,4 @@ void kvm_init( void )
     kernel_pgtbl = kvm_make();
 
     kvm_init_hart();
-
-    initialized = 1;
 }

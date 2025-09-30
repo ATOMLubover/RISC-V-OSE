@@ -22,15 +22,17 @@ void start()
 
     printf( "UART initialized.\n" );
 
-    // // 初始化内存分配器
-    // kmem_init();
+    // 初始化内存分配器
+    kmem_init();
 
-    // printf( "Memory allocator initialized.\n" );
+    printf( "Memory allocator initialized.\n" );
 
-    // // 初始化内核页表
-    // kvm_init();
+    printf( "※ This is the printf BEFORE kvm_init_hart\n" );
 
-    // printf( "Kernel page table initialized.\n" );
+    // 初始化内核页表
+    kvm_init();
+
+    printf( "Kernel page table initialized.\n" );
 
     main();
 }
