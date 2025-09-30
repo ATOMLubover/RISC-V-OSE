@@ -1,5 +1,4 @@
-extern void uart_init( void );
-extern void uart_puts( char* s );
+#include "defs.h"
 
 extern char _bss_start[], _bss_end[];
 
@@ -20,6 +19,18 @@ void start()
 
     // 初始化 UART
     uart_init();
+
+    printf( "UART initialized.\n" );
+
+    // // 初始化内存分配器
+    // kmem_init();
+
+    // printf( "Memory allocator initialized.\n" );
+
+    // // 初始化内核页表
+    // kvm_init();
+
+    // printf( "Kernel page table initialized.\n" );
 
     main();
 }

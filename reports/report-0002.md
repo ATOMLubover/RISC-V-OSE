@@ -1,4 +1,4 @@
-# 实验2：内核 printf 与清屏功能实现
+# 实验 2：内核 printf 与清屏功能实现
 
 ## 启动方式
 
@@ -72,7 +72,6 @@ static char HEX_DIGITS[] = "0123456789ABCDEF";
 /// @brief 同步地调用 console_putc 输出一个整数，支持 2~16 进制
 /// @param num 待输出的整数
 /// @param base 该整数的输出进制（与内存中存储的进制无关）
-/// @param is_signed 该整数是否为有符号数，如果 num 为复数则该参数无效
 static void print_number( long long num, int base, int is_signed )
 {
     if ( base < 2 || base > 16 )

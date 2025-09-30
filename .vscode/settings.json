@@ -2,6 +2,7 @@
   "files.associations": {
     "*.hpp": "cpp",
     "ratio": "c",
-    "stdint.h": "c"
+    "stdint.h": "c",
+    "defs.h": "c"
   }
 }

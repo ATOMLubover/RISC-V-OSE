@@ -17,6 +17,8 @@ KERNEL_SRCS = \
 	kernel/uart.c \
 	kernel/console.c \
 	kernel/printf.c \
+	kernel/kalloc.c \
+	kernel/vm.c \
 	main.c
 
 # 目标文件

@@ -1,7 +1,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 
-extern void console_putc( char c );
+#include "defs.h"
 
 /// @brief 十六进制数字字符表，用于整数快速查表转字符串
 static char HEX_DIGITS[] = "0123456789ABCDEF";
@@ -59,7 +59,6 @@ void printf( const char* fmt, ... )
 
     // 暂时不支持 %ll 等多位控制符
     int cx;
-    char* s;
 
     for ( int i = 0; ( cx = fmt[ i ] & 0xFF ) != 0; i++ )
     {
@@ -114,4 +113,13 @@ void printf( const char* fmt, ... )
     }
 
     va_end( args );
+}
+
+void
+panic( char* s )
+{
+    printf( "panic: " );
+    printf( "%s\n", s );
+
+    for ( ;;);
 }
