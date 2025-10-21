@@ -29,9 +29,7 @@ extern void spin();
 
 /// @brief 检查是否是外部中断或者是软件中断，并且调用相应的处理函数
 /// @return 2：时钟中断；1：外部中断；-1：无效
-int handle_device_intr() {
-    u64 scause = read_scause();
-
+int handle_device_intr( u64 scause ) {
     // int msb = ( scause >> 63 ) & 1;
 
     switch ( scause ) {
@@ -68,7 +66,8 @@ void kernel_trap() {
         panic( "kernel_trap: interrupt enabled" );
     }
 
-    if ( handle_device_intr() == -1 ) {
+    // NOTICE: 不确定这是否会影响嵌套中断
+    if ( handle_device_intr( scause ) == -1 ) {
         printf( "scause %x\n", scause );
         printf( "sepc %x\n", sepc );
         panic( "kernel_trap: unexpected scause" );
