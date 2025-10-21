@@ -17,13 +17,17 @@ void test_timer_interupt() {
 void test_exception() {
     printf( "Testing exception handling...\n" );
 
-    // 故意触发一个异常，例如除以零
-    volatile int a = 1;
-    volatile int b = 0;
-    volatile int c = a / b;
+    // 故意触发一个非法指令异常
+    asm volatile( ".word 0xFFFFFFFF" );
 
     // 这行代码不应该被执行到
-    printf( "Exception test failed, c = %d\n", c );
+    printf( "Exception test failed\n" );
+}
+
+/// @brief 用于防止程序退出的自旋函数
+void spin() {
+    printf( "Exception handler entered. Spinning...\n" );
+    while ( 1 );
 }
 
 int main() {
@@ -31,7 +35,9 @@ int main() {
 
     printf( "Running tests...\n\n" );
 
-    test_timer_interupt();
+    // test_timer_interupt();
+
+    test_exception();
 
     printf( "All tests passed.\n\n" );
 

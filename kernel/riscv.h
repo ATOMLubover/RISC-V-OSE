@@ -33,8 +33,11 @@ void write_mtvec( u64 x );
 
 void write_stvec( u64 x );
 
-void write_spec( u64 x );
-u64 read_spec();
+void write_sepc( u64 x );
+u64 read_sepc();
+
+void write_stval( u64 x );
+u64 read_stval();
 
 #define SSTATUS_SPP (1L << 8)  // Previous mode, 1=Supervisor, 0=User
 #define SSTATUS_SPIE (1L << 5) // Supervisor Previous Interrupt Enable

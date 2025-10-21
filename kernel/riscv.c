@@ -82,13 +82,27 @@ inline void write_scause( u64 x ) {
     asm volatile( "csrw scause, %0" : : "r" ( x ) );
 }
 
+/// @brief 读 sepc 寄存器
+inline u64 read_sepc() {
+    u64 x;
+
+    asm volatile( "csrr %0, sepc" : "=r" ( x ) );
+
+    return x;
+}
+
+/// @brief 写 sepc 寄存器
+inline void write_sepc( u64 x ) {
+    asm volatile( "csrw sepc, %0" : : "r" ( x ) );
+}
+
 /// @brief 写 stval 寄存器
-inline void write_spec( u64 x ) {
+inline void write_stval( u64 x ) {
     asm volatile( "csrw stval, %0" : : "r" ( x ) );
 }
 
 /// @brief 读 stval 寄存器
-inline u64 read_spec() {
+inline u64 read_stval() {
     u64 x;
 
     asm volatile( "csrr %0, stval" : "=r" ( x ) );

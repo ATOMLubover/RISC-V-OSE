@@ -25,6 +25,8 @@ void handle_clock_intr() {
     write_stimecmp( read_time() + 1000000 );
 }
 
+extern void spin();
+
 /// @brief 检查是否是外部中断或者是软件中断，并且调用相应的处理函数
 /// @return 2：时钟中断；1：外部中断；-1：无效
 int handle_device_intr() {
@@ -37,6 +39,12 @@ int handle_device_intr() {
             handle_clock_intr();
             return 2;
 
+        case 0x2L:
+            // TODO
+            printf( "handle_device_intr: scause = 0x%x\n", scause );
+            write_sepc( ( u64 ) spin );
+            return 1;
+
         default:
             return -1;
     }
@@ -44,10 +52,10 @@ int handle_device_intr() {
 
 /// @brief 内核态的 trap 处理函数
 void kernel_trap() {
-    printf( "kernel_trap called\n" );
+    // printf( "kernel_trap called\n" );
 
     u64 scause = read_scause();
-    u64 spec = read_spec();
+    u64 sepc = read_sepc();
     u64 sstatus = read_sstatus();
 
     if ( ( sstatus & SSTATUS_SPP ) == 0 ) {
@@ -62,12 +70,12 @@ void kernel_trap() {
 
     if ( handle_device_intr() == -1 ) {
         printf( "scause %x\n", scause );
-        printf( "spec %x\n", spec );
+        printf( "sepc %x\n", sepc );
         panic( "kernel_trap: unexpected scause" );
     }
 
     // 虽然目前因为没有进程调度，所以没有 yield，不会导致其他 intr 产生
     // 但是仍然写上还原现场的代码
-    write_spec( spec );
-    write_sstatus( sstatus );
+    // write_spec( sepc );
+    // write_sstatus( sstatus );
 }
