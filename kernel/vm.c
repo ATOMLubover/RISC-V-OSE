@@ -5,7 +5,7 @@
 extern char etext[];
 
 /// @brief kernel_pgtbl 是内核的根页表
-pgtbl_addr kernel_pgtbl;
+pgtbl_addr_t kernel_pgtbl;
 
 int pagetbl_cnt = 0;
 
@@ -15,9 +15,9 @@ int pagetbl_cnt = 0;
 /// @param va 要查找页表项的虚拟地址
 /// @param alloc 是否允许分配新的页表
 /// @return 找到的页表项指针，失败则返回 0
-pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
+pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc )
 {
-    if ( va >= ( addr ) MAXVA )
+    if ( va >= ( addr_t ) MAXVA )
     {
         // 虚拟地址超过最大值，非法
         panic( "walk" );
@@ -30,7 +30,7 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
     {
         //printf( "walk level %d, pgtbl addr: %x\n", level, pgtbl );
 
-        pgtbl_entry* p_pte = &pgtbl[ PX( level, va ) ];
+        pgtbl_entry_t* p_pte = &pgtbl[ PX( level, va ) ];
 
         //printf( "PTE addr: %x\n", p_pte );
 
@@ -40,7 +40,7 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
             //     *p_pte, va, level, PTE2PA( *p_pte ) );
 
             // PTE_V 位为 1，表示该页表项有效，继续向下查找
-            pgtbl = ( pgtbl_addr ) PTE2PA( *p_pte );
+            pgtbl = ( pgtbl_addr_t ) PTE2PA( *p_pte );
 
             continue;
         }
@@ -48,7 +48,7 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
         //printf( "PTE value invalid: %x\n", *p_pte );
 
         // PTE_V 位为 0，表示该页表项无效，尝试分配
-        if ( ( alloc == 0 ) || ( pgtbl = ( pgtbl_addr ) alloc_page() ) == 0 )
+        if ( ( alloc == 0 ) || ( pgtbl = ( pgtbl_addr_t ) alloc_page() ) == 0 )
         {
             printf( "walk alloc failed for alloc: %d, pgtbl: %x, level: %d\n",
                 alloc, pgtbl, level );
@@ -77,7 +77,7 @@ pgtbl_entry* walk( pgtbl_addr pgtbl, addr va, int alloc )
 /// @param pa 物理空间的起始地址
 /// @param perm 页表项的权限
 /// @return 错误码，0 表示成功，-1 表示失败
-int map_pages( pgtbl_addr pgtbl, addr va, u64 size, addr pa, int perm )
+int map_pages( pgtbl_addr_t pgtbl, addr_t va, u64 size, addr_t pa, int perm )
 {
     if ( ( ( u64 ) va % PAGE_SIZE ) != 0 )
     {
@@ -99,13 +99,13 @@ int map_pages( pgtbl_addr pgtbl, addr va, u64 size, addr pa, int perm )
 
     //printf( "map_pages va %x, size %d, pa %x, perm %x\n", va, size, pa, perm );
 
-    addr curr_va = va;
-    addr last_va = va + size - PAGE_SIZE;
-    addr curr_pa = pa;
+    addr_t curr_va = va;
+    addr_t last_va = va + size - PAGE_SIZE;
+    addr_t curr_pa = pa;
 
     //printf( "map_pages loop variables: curr_va %x, last_va %x, curr_pa %x\n", curr_va, last_va, curr_pa );
 
-    pgtbl_entry* p_new_pte;
+    pgtbl_entry_t* p_new_pte;
 
     // 对给定的范围中的每一页都进行映射
     // 本质上是在页表中找到一个地方，放置一个 va -> pa 的映射
@@ -152,7 +152,7 @@ void kvm_init_hart( void )
     // 使用屏障指令确保页表修改生效，理论上在单核情况下不需要
     sfence_vma();
 
-    w_satp( MAKE_SATP( kernel_pgtbl ) );
+    write_satp( MAKE_SATP( kernel_pgtbl ) );
 
     sfence_vma();
 }
@@ -163,7 +163,7 @@ void kvm_init_hart( void )
 /// @param pa 物理地址
 /// @param size 映射大小
 /// @param perm 权限
-void kvm_map( pgtbl_addr pgtbl, addr va, addr pa, u64 size, int perm )
+void kvm_map( pgtbl_addr_t pgtbl, addr_t va, addr_t pa, u64 size, int perm )
 {
     if ( map_pages( pgtbl, va, size, pa, perm ) != 0 )
     {
@@ -171,16 +171,16 @@ void kvm_map( pgtbl_addr pgtbl, addr va, addr pa, u64 size, int perm )
     }
 }
 
-pgtbl_addr kvm_make( void )
+pgtbl_addr_t kvm_make( void )
 {
     // 为根页表分配一个物理页
-    pgtbl_addr kpgtbl = ( pgtbl_addr ) alloc_page();
+    pgtbl_addr_t kpgtbl = ( pgtbl_addr_t ) alloc_page();
 
     memset( kpgtbl, 0, PAGE_SIZE );
 
     // 初始化 UART，可读写
     kvm_map(
-        kpgtbl, ( addr ) UART0, ( addr ) UART0,
+        kpgtbl, ( addr_t ) UART0, ( addr_t ) UART0,
         PAGE_SIZE,
         PTE_R | PTE_W
     );
@@ -189,7 +189,7 @@ pgtbl_addr kvm_make( void )
 
     // 初始化 kernel text 段，只读、可执行
     kvm_map(
-        kpgtbl, ( addr ) KERNBASE, ( addr ) KERNBASE,
+        kpgtbl, ( addr_t ) KERNBASE, ( addr_t ) KERNBASE,
         ( u64 ) etext - KERNBASE,
         PTE_R | PTE_X
     );
@@ -200,7 +200,7 @@ pgtbl_addr kvm_make( void )
     // NOTICE: 恒等映射 PHTSTOP - etext，则物理内存不够
     // 因此，修改 kmem_init 使其匹配虚拟内存的大小
     kvm_map(
-        kpgtbl, ( addr ) etext, ( addr ) etext,
+        kpgtbl, ( addr_t ) etext, ( addr_t ) etext,
         PHYSTOP - ( u64 ) etext,
         PTE_R | PTE_W
     );

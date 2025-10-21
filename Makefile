@@ -13,12 +13,15 @@ CFLAGS += -Ikernel/
 # 源文件
 KERNEL_SRCS = \
 	kernel/entry.S \
+	kernel/kernelvec.S \
 	kernel/start.c \
 	kernel/uart.c \
 	kernel/console.c \
 	kernel/printf.c \
 	kernel/kalloc.c \
 	kernel/vm.c \
+	kernel/riscv.c \
+	kernel/trap.c \
 	main.c
 
 # 目标文件

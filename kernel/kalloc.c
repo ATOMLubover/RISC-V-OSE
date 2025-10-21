@@ -4,27 +4,23 @@
 /// @brief end 在 kernel.ld 中定义，表示内核结束位置
 extern char end[];
 
-/// @brief free_list 指向空闲内存链表一个 entry 的首地址，大小始终为 4KB
-struct free_block
-{
-    struct free_block* next;
+/// @brief FreeList 指向空闲内存链表一个 entry 的首地址，大小始终为 4KB
+struct FreePage {
+    struct FreePage* next;
 };
 
-/// @brief free_list 是内存分配器的元数据，包含一个空闲内存链表的头指针
-struct free_list
-{
-    struct free_block* head;
+/// @brief FreeList 是内存分配器的元数据，包含一个空闲内存链表的头指针
+struct FreeList {
+    struct FreePage* head;
 };
 
 /// @brief 内存分配器的全局实例
-struct free_list kmem;
+struct FreeList kmem;
 
-addr memset( addr dst, char c, u64 size )
-{
+addr_t memset( addr_t dst, char c, u64 size ) {
     char* cdst = ( char* ) dst;
 
-    for ( int i = 0; i < size; i++ )
-    {
+    for ( int i = 0; i < size; i++ ) {
         cdst[ i ] = c;
     }
 
@@ -33,13 +29,11 @@ addr memset( addr dst, char c, u64 size )
 
 /// @brief free_page 将一页物理内存（以 pa 起始的 PAGE_SIZE 字节）回收到内存分配器中
 /// @param pa 物理内存的起始地址
-void free_page( addr pa )
-{
-    struct free_block* b;
+void free_page( addr_t pa ) {
+    struct FreePage* b;
 
     if ( ( ( unsigned long ) pa % PAGE_SIZE ) != 0
-        || ( char* ) pa < end )
-    {
+        || ( char* ) pa < end ) {
         // 地址不是页对齐，或者地址小于内核结束位置
         // 则是非法地址，则直接 panic
         panic( "free_page" );
@@ -51,7 +45,7 @@ void free_page( addr pa )
     // 将该页内存回收到空闲链表中
     // 此处使用头插，所以最晚释放的页最先被重新分配
     // 另外，这里直接略去了多线程的锁控制
-    b = ( struct free_block* ) pa;
+    b = ( struct FreePage* ) pa;
 
     b->next = kmem.head;
 
@@ -61,8 +55,7 @@ void free_page( addr pa )
 /// @brief 将从 pa_start 到 pa_end 范围内的物理内存全部按页回收到内存分配器中
 /// @param pa_start 
 /// @param pa_end 
-void free_range( addr pa_start, addr pa_end )
-{
+void free_range( addr_t pa_start, addr_t pa_end ) {
     char* p;
     p = ( char* ) ( ( ( unsigned long ) pa_start + 0xFFF ) & ~0xFFF );
 
@@ -72,19 +65,16 @@ void free_range( addr pa_start, addr pa_end )
 
 /// @brief kmem_init 初始化内存分配器，回收内核结束位置到物理内存上限的所有内存
 /// @brief 只是简单地调用了 free_range
-void kmem_init()
-{
-    free_range( end, ( addr ) PHYSTOP );
+void kmem_init() {
+    free_range( end, ( addr_t ) PHYSTOP );
 }
 
 /// @brief alloc_page 从空闲链表的表头分配一页内存，返回该页内存的起始地址
 /// @return 返回分配的内存页起始地址，失败则返回 NULL
-addr alloc_page()
-{
-    struct free_block* b;
+addr_t alloc_page() {
+    struct FreePage* b;
 
-    if ( ( b = kmem.head ) == 0 )
-    {
+    if ( ( b = kmem.head ) == 0 ) {
         printf( "alloc_page: out of memory\n" );
 
         return 0;
@@ -97,5 +87,5 @@ addr alloc_page()
     memset( b, 5, PAGE_SIZE );
 
 
-    return ( addr ) b;
+    return ( addr_t ) b;
 }

@@ -369,7 +369,7 @@ void kvm_init_hart( void )
     // 使用屏障指令确保页表修改生效，理论上在单核情况下不需要
     sfence_vma();
 
-    w_satp( MAKE_SATP( kernel_pgtbl ) );
+    write_satp( MAKE_SATP( kernel_pgtbl ) );
 
     sfence_vma();
 }

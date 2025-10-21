@@ -3,12 +3,12 @@
 
 typedef unsigned long long u64;
 
-typedef void* addr;
+typedef void* addr_t;
 
-/// @brief pgtbl_entry 表示页表项
-typedef u64 pgtbl_entry;
-/// @brief pgtbl_addr 表示页表的起始地址
-typedef pgtbl_entry* pgtbl_addr;
+/// @brief pgtbl_entry_t 表示页表项
+typedef u64 pgtbl_entry_t;
+/// @brief pgtbl_addr_t 表示页表的起始地址
+typedef pgtbl_entry_t* pgtbl_addr_t;
 
 #define PAGE_SIZE 4096
 
@@ -46,29 +46,18 @@ void printf( const char* fmt, ... );
 void panic( char* ) __attribute__( ( noreturn ) );
 
 // kalloc.c
-addr memset( addr dst, char c, u64 size );
+addr_t memset( addr_t dst, char c, u64 size );
 void kmem_init( void );
-addr alloc_page();
-void free_page( addr pa );
+addr_t alloc_page();
+void free_page( addr_t pa );
 
 // vm.c
 void kvm_init( void );
 void kvm_init_hart( void );
-void kvm_map( pgtbl_addr pgtbl, addr va, addr pa, u64 size, int perm );
+void kvm_map( pgtbl_addr_t pgtbl, addr_t va, addr_t pa, u64 size, int perm );
 
-/// @brief 写 satp 寄存器
-/// @param x 
-static inline void w_satp( u64 x )
-{
-    asm volatile( "csrw satp, %0" : : "r" ( x ) );
-}
-
-/// @brief 刷新页表
-static inline void sfence_vma()
-{
-    // the zero, zero means flush all TLB entries.
-    asm volatile( "sfence.vma zero, zero" );
-}
+// trap.c
+void trap_init( void );
 
 #define assert(expr) \
     do { \
@@ -80,3 +69,5 @@ static inline void sfence_vma()
     } while (0)
 
 #endif // !_DEFS_H_
+
+#include "riscv.h"
