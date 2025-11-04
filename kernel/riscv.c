@@ -29,6 +29,16 @@ inline void write_satp( u64 x ) {
     asm volatile( "csrw satp, %0" : : "r" ( x ) );
 }
 
+/// @brief 读 SATP 寄存器
+/// @return 
+inline u64 read_satp() {
+    u64 x;
+
+    asm volatile( "csrr %0, satp" : "=r" ( x ) );
+
+    return x;
+}
+
 /// @brief 写 medeleg 寄存器
 inline void write_medeleg( u64 x ) {
     asm volatile( "csrw medeleg, %0" : : "r" ( x ) );
@@ -219,4 +229,16 @@ u64 read_sp() {
 inline void sfence_vma() {
     // the zero, zero means flush all TLB entries.
     asm volatile( "sfence.vma zero, zero" );
+}
+
+void interrupt_on() {
+    u64 x = read_sstatus();
+    x |= SSTATUS_SIE;
+    write_sstatus( x );
+}
+
+void interrupt_off() {
+    u64 x = read_sstatus();
+    x &= ~SSTATUS_SIE;
+    write_sstatus( x );
 }

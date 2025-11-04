@@ -12,6 +12,7 @@ void write_mstatus( u64 x );
 u64 read_mstatus();
 
 void write_satp( u64 x );
+u64 read_satp();
 
 void write_mideleg( u64 x );
 
@@ -49,6 +50,8 @@ void write_sstatus( u64 x );
 u64 read_sstatus();
 
 int is_interupt_on();
+void interrupt_on();
+void interrupt_off();
 
 void write_scause( u64 x );
 u64 read_scause();

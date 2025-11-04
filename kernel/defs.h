@@ -55,9 +55,17 @@ void free_page( addr_t pa );
 void kvm_init( void );
 void kvm_init_hart( void );
 void kvm_map( pgtbl_addr_t pgtbl, addr_t va, addr_t pa, u64 size, int perm );
+pgtbl_addr_t uvm_make( void );
+int map_pages( pgtbl_addr_t pgtbl, addr_t va, u64 size, addr_t pa, int perm );
+void uvm_unmap( pgtbl_addr_t pgtbl, u64 va, u64 page_num, int do_free );
+void uvm_free( pgtbl_addr_t pgtbl, u64 size );
+int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 sz );
 
 // trap.c
 void trap_init( void );
+
+// proc.c
+#define NPROC 64
 
 #define assert(expr) \
     do { \
@@ -71,3 +79,4 @@ void trap_init( void );
 #endif // !_DEFS_H_
 
 #include "riscv.h"
+#include "proc.h"

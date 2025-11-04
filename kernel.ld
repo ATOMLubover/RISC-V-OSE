@@ -19,13 +19,18 @@ SECTIONS
 
     /* 然后再存放其他符号 */
     *(.text .text.*)
+    
 
+    /* 
+    * trampoline 段，放在 .text 段的最后 
+    * 定义在 trampoline.S 文件中
+    */
     . = ALIGN(0x1000);
-    /* _trampoline = .;
+    _trampoline_start = .;
     *(trampsec)
 
     . = ALIGN(0x1000);
-    ASSERT(. - _trampoline == 0x1000, "error: size of trampoline does not equals to one page"); */
+    ASSERT(. - _trampoline_start == 0x1000, "error: size of trampoline does not equals to one page");
     
     PROVIDE(etext = .);
   }

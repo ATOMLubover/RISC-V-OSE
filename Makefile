@@ -22,6 +22,7 @@ KERNEL_SRCS = \
 	kernel/vm.c \
 	kernel/riscv.c \
 	kernel/trap.c \
+	kernel/proc.c \
 	main.c
 
 # 目标文件
