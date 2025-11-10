@@ -46,7 +46,8 @@ void printf( const char* fmt, ... );
 void panic( char* ) __attribute__( ( noreturn ) );
 
 // kalloc.c
-addr_t memset( addr_t dst, char c, u64 size );
+addr_t mem_set( addr_t dst, char c, u64 size );
+addr_t mem_move( void* dst, const void* src, u64 n );
 void kmem_init( void );
 addr_t alloc_page();
 void free_page( addr_t pa );
@@ -57,15 +58,27 @@ void kvm_init_hart( void );
 void kvm_map( pgtbl_addr_t pgtbl, addr_t va, addr_t pa, u64 size, int perm );
 pgtbl_addr_t uvm_make( void );
 int map_pages( pgtbl_addr_t pgtbl, addr_t va, u64 size, addr_t pa, int perm );
-void uvm_unmap( pgtbl_addr_t pgtbl, u64 va, u64 page_num, int do_free );
+void uvm_unmap( pgtbl_addr_t pgtbl, addr_t va, u64 page_num, int do_free );
 void uvm_free( pgtbl_addr_t pgtbl, u64 size );
 int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 sz );
+int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len );
 
 // trap.c
 void trap_init( void );
 
 // proc.c
 #define NPROC 64
+
+struct Process;
+
+void process_init( void );
+void user_init( void );
+void scheduler( void );
+int kfork( void );
+void kexit( int status );
+int kwait( u64* status );
+void prepare_return( void );
+int is_killed( struct Process* p );
 
 #define assert(expr) \
     do { \
@@ -76,7 +89,10 @@ void trap_init( void );
         } \
     } while (0)
 
+#define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
 #endif // !_DEFS_H_
 
 #include "riscv.h"
 #include "proc.h"
+#include "syscall.h"

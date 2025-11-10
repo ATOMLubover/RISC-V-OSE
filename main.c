@@ -1,43 +1,44 @@
+#include "user/usrsyscall.h"
 #include "kernel/defs.h"
-
-void test_timer_interupt() {
-    printf( "Testing timer interrupt...\n" );
-
-    // 等待几个时钟中断
-    for ( int i = 0; i < 3; i++ ) {
-        printf( "Waiting for timer interrupt %d...\n", i + 1 );
-
-        // 空循环，等待中断发生
-        for ( volatile int j = 0; j < 100000000; j++ );
-    }
-
-    printf( "Timer interrupt test completed.\n\n" );
-}
-
-void test_exception() {
-    printf( "Testing exception handling...\n" );
-
-    // 故意触发一个非法指令异常
-    asm volatile( ".word 0xFFFFFFFF" );
-
-    // 这行代码不应该被执行到
-    printf( "Exception test failed\n" );
-}
-
-/// @brief 用于防止程序退出的自旋函数
-void spin() {
-    printf( "Exception handler entered. Spinning...\n" );
-    while ( 1 );
-}
 
 int main() {
     printf( "=== main() ===\n\n" );
 
     printf( "Running tests...\n\n" );
 
-    // test_timer_interupt();
+    int pid = sys_getpid();
 
-    test_exception();
+    printf( "Current PID(parent): %d\n", pid );
+
+    int fork_pid = sys_fork();
+
+    printf( "Fork returned: %d\n", fork_pid );
+
+    const int TEST_EXS = 42;
+
+    if ( fork_pid == 0 ) {
+        // 子进程
+        int child_pid = sys_getpid();
+
+        printf( "In child process. PID: %d\n", child_pid );
+
+        sys_exit( TEST_EXS );
+
+        // 不应该返回
+        while ( 1 );
+    } else {
+        // 父进程
+        int status;
+
+        int waited_pid = sys_wait( &status );
+
+        printf( "In parent process. Waited PID: %d, Exit Status: %d\n", waited_pid, status );
+
+        if ( waited_pid != fork_pid || status != TEST_EXS ) {
+            printf( "Test failed: unexpected wait results.\n" );
+            return -1;
+        }
+    }
 
     printf( "All tests passed.\n\n" );
 

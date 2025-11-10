@@ -10,6 +10,17 @@ struct Process* curr_proc;
 /// @brief scheduler 调用时的上下文
 struct Context* sched_context;
 
+/// @brief 初始进程的指针
+struct Process* init_proc;
+
+int is_killed( struct Process* p ) {
+    return p->is_killed;
+}
+
+void set_killed( struct Process* p ) {
+    p->is_killed = 1;
+}
+
 /// @brief 从 kernel trap 返回 user space 后的第一个函数，它会在第一次调度时被调用
 /// @param  
 void forkret( void ) {
@@ -31,18 +42,28 @@ void forkret( void ) {
     ( ( void ( * )( u64 ) ) trampoline_userret )( satp );
 }
 
-struct Process processes[ NPROC ];
+struct Process processes[NPROC];
 
-struct Process* init_process;
+struct Process* init_proc;
 
-/// @brief 初始化进程子系统，将所有进程结构体标记为 UNUSED 状态
+/// @brief 初始化进程表，将所有进程结构体标记为 UNUSED 状态
 void process_init() {
     struct Process* proc;
 
-    for ( proc = &processes[ 0 ]; proc < &processes[ NPROC ]; proc++ ) {
+    for ( proc = &processes[0]; proc < &processes[NPROC]; proc++ ) {
         proc->state = UNUSED;
         proc->kstack = KSTACK( ( int ) ( proc - processes ) );
     }
+
+    // 不知道 xv6 的 cpu context 到底是怎么初始化的，
+    // 因此直接在这里分配一个新的页面作为 scheduler context
+    sched_context = ( struct Context* ) alloc_page();
+    if ( sched_context == 0 ) {
+        panic( "process_init: alloc_page for sched_context failed" );
+    }
+
+    sched_context->ra = ( u64 ) scheduler;
+    sched_context->sp = ( u64 ) ( ( addr_t ) sched_context + PAGE_SIZE );
 }
 
 /// @brief 在内核页表中为每个进程映射内核栈，并设置其权限为 RW
@@ -50,7 +71,7 @@ void process_init() {
 void proc_map_stack( pgtbl_addr_t kpgtbl ) {
     struct Process* proc;
 
-    for ( proc = &processes[ 0 ]; proc < &processes[ NPROC ]; proc++ ) {
+    for ( proc = &processes[0]; proc < &processes[NPROC]; proc++ ) {
         addr_t pa = alloc_page();
 
         if ( pa == 0 ) {
@@ -117,6 +138,23 @@ void free_proc_pgtbl( pgtbl_addr_t pgtbl ) {
     uvm_free( pgtbl, PAGE_SIZE );
 }
 
+/// @brief 释放一个进程及其相关资源
+void free_process( struct Process* p ) {
+    if ( !p ) {
+        return;
+    }
+
+    free_proc_pgtbl( p->page_table );
+
+    free_page( ( addr_t ) p->trapframe );
+
+    p->trapframe = 0;
+    p->ex_status = 0;
+    p->is_killed = 0;
+    p->parent = 0;
+    p->state = UNUSED;
+}
+
 /// @brief 在分配成功后初始化一个进程结构体
 /// @param p 
 /// @return 如果初始化失败返回 0
@@ -143,14 +181,14 @@ int init_process( struct Process* proc ) {
     }
 
     // 清空 context 结构体
-    memset( ( addr_t ) &proc->context, 0, sizeof( struct Context ) );
+    mem_set( ( addr_t ) &proc->context, 0, sizeof( struct Context ) );
 
     // 设置进程的返回地址为 forkret 函数
     proc->context.ra = ( u64 ) forkret;
     // 设置进程的栈指针为进程结构体的顶部
     proc->context.sp = ( u64 ) ( proc->kstack + PAGE_SIZE );
 
-    return proc;
+    return 1;
 }
 
 /// @brief 分配一个新的进程结构体
@@ -158,7 +196,7 @@ int init_process( struct Process* proc ) {
 struct Process* alloc_process( void ) {
     // 从静态的 processes 数组中分配一个进程结构体
     for ( int i = 0; i < NPROC; i++ ) {
-        struct Process* p = &processes[ i ];
+        struct Process* p = &processes[i];
 
         if ( p->state != UNUSED ) {
             continue;
@@ -172,31 +210,20 @@ struct Process* alloc_process( void ) {
     return 0;
 }
 
-/// @brief 释放一个进程及其相关资源
-void free_process( struct Process* p ) {
-    if ( !p ) {
-        return;
-    }
-
-    free_proc_pgtbl( p->page_table );
-
-    free_page( ( addr_t ) p->trapframe );
-
-    p->trapframe = 0;
-    p->exit_state = 0;
-    p->is_killed = 0;
-    p->parent = 0;
-    p->state = UNUSED;
-}
-
 struct Process* init_proc = 0;
 
 void user_init() {
-    init_proc = alloc_process();
+    if ( ( init_proc = alloc_process() ) == 0 ) {
+        panic( "user_init: init_proc" );
+    }
 
     init_proc->state = RUNNABLE;
+
+    // TODO: 省略了 cwd 相关的文件系统初始化
 }
 
+/// @brief 在内核状态下，分配一个新的进程，并复制当前进程的内容到新进程中
+/// @return 子进程 pid，失败则返回 -1
 int kfork() {
     struct Process* np = alloc_process();
 
@@ -213,7 +240,7 @@ int kfork() {
     np->mem_size = curr_proc->mem_size;
 
     // 复制父进程的 trapframe 内容到子进程
-    *( np->trapframe ) = *( curr_proc->trapframe );
+    mem_move( np->trapframe, curr_proc->trapframe, sizeof( struct TrapFrame ) );
 
     // 设置子进程的 a0 寄存器为 0，以便区分父子进程
     np->trapframe->a0 = 0;
@@ -229,24 +256,26 @@ int kfork() {
 
 extern void swtch( struct Context* old, struct Context* new );
 
-/// @brief 核心调度函数，负责在各个进程之间进行切换
+/// @brief 核心调度函数，负责选择下一个要运行的进程
 /// @param  
 void scheduler( void ) {
     curr_proc = 0;
 
     struct Process* p;
 
-    for ( ;;) {
-        // 启动以防止死锁
-        intr_on();
+    // 无限循环进行调度
+    while ( 1 ) {
+        // 启动中断以防止死锁
+        interrupt_on();
 
-        // 关闭以防止 WFI 和中断之间的竞争条件
-        intr_off();
+        // 关闭中断，以防止在下面 WFI 和中断之间的竞争条件
+        interrupt_off();
 
         int found = 0;
 
-        for ( p = processes; p < &processes[ NPROC ]; p++ ) {
+        for ( p = processes; p < &processes[NPROC]; p++ ) {
             if ( p->state == RUNNABLE ) {
+
                 p->state = RUNNING;
 
                 curr_proc = p;
@@ -267,10 +296,11 @@ void scheduler( void ) {
     }
 }
 
-/// @brief 切换到 scheduler 进行调度
+/// @brief 切换到 scheduler 进行调度，在进程视角，它是在同一个上下文中运行 sched 的
+/// @brief 也就是说，一个进程可以无感地调用 sched
 /// @param  
 void sched( void ) {
-    int intena;
+    // int intena;
 
     // if ( !holding( &p->lock ) )
     //     panic( "sched p->lock" );
@@ -294,4 +324,100 @@ void yield( void ) {
     curr_proc->state = RUNNABLE;
 
     sched();
+}
+
+/// @brief 等待在指定 chan 上，等待被唤醒
+/// @param chan 
+void sleep( void* chan ) {
+    curr_proc->waiting_chan = ( addr_t ) chan;
+    curr_proc->state = SLEEPING;
+
+    sched();
+
+    curr_proc->waiting_chan = 0;
+}
+
+/// @brief 遍历所有进程，将在指定等待 chan 上睡眠的进程唤醒
+/// @param chan 
+void wakeup( void* chan ) {
+    struct Process* p;
+
+    for ( p = processes; p < &processes[NPROC]; p++ ) {
+        if ( p->state == SLEEPING && p->waiting_chan == ( addr_t ) chan ) {
+            p->state = RUNNABLE;
+        }
+    }
+}
+
+void kexit( int status ) {
+    struct Process* p = curr_proc;
+
+    if ( p == init_proc ) {
+        panic( "kexit: init process exiting" );
+    }
+
+    // 将所有子进程交给 init 进程处理
+    for ( struct Process* np = processes; np < &processes[NPROC]; np++ ) {
+        if ( np->parent == p ) {
+            np->parent = init_proc;
+
+            // 如果子进程已经是僵尸状态，则让 init 进程回收它
+            if ( np->state == ZOMBIE ) {
+                wakeup( ( void* ) init_proc );
+            }
+        }
+    }
+
+    p->ex_status = status;
+    p->state = ZOMBIE;
+
+    // 唤醒父进程以便其回收资源
+    wakeup( ( void* ) p->parent );
+
+    sched();
+
+    panic( "kexit: should not reach here" );
+}
+
+// kernel/proc.c
+int kwait( u64* uva_status ) {
+    struct Process* p = curr_proc;
+
+    while ( 1 ) {
+        int has_kids = 0;
+
+        struct Process* np;
+
+        for ( np = processes; np < &processes[NPROC]; np++ ) {
+            if ( np->parent == p ) {
+                has_kids = 1;
+
+                if ( np->state == ZOMBIE ) {
+                    // 子进程已退出，回收资源
+                    int pid = np->pid;
+
+                    // 如果要求获取退出状态，则复制给用户态
+                    if ( uva_status && copy_k2u(
+                        p->page_table,
+                        uva_status, &np->ex_status,
+                        sizeof( np->ex_status ) != 0
+                    ) ) {
+                        return -1;
+                    }
+
+                    free_process( np );
+
+                    return pid;
+                }
+            }
+        }
+
+        if ( !has_kids || is_killed( p ) ) {
+            // 无子进程或被杀死
+            return -1;
+        }
+
+        // 等待子进程唤醒
+        sleep( ( void* ) p );
+    }
 }

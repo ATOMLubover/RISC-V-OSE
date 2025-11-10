@@ -78,9 +78,9 @@ struct Process {
     enum EnumProcState state;
 
     int is_killed;
-    int exit_state;
+    u64 ex_status;
 
-    addr_t waiting_event;
+    addr_t waiting_chan;
 
     pgtbl_addr_t page_table;
 

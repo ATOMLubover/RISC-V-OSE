@@ -17,11 +17,34 @@ struct FreeList {
 /// @brief 内存分配器的全局实例
 struct FreeList kmem;
 
-addr_t memset( addr_t dst, char c, u64 size ) {
+addr_t mem_set( addr_t dst, char c, u64 size ) {
     char* cdst = ( char* ) dst;
 
     for ( int i = 0; i < size; i++ ) {
-        cdst[ i ] = c;
+        cdst[i] = c;
+    }
+
+    return dst;
+}
+
+addr_t mem_move( void* dst, const void* src, u64 n ) {
+    const char* s;
+    char* d;
+
+    if ( n == 0 )
+        return dst;
+
+    s = src;
+    d = dst;
+    
+    if ( s < d && s + n > d ) {
+        s += n;
+        d += n;
+        while ( n-- > 0 )
+            *--d = *--s;
+    } else {
+        while ( n-- > 0 )
+            *d++ = *s++;
     }
 
     return dst;
@@ -40,7 +63,7 @@ void free_page( addr_t pa ) {
     }
 
     // 将该页内存填充为 1，以帮助检测野指针
-    memset( pa, 1, PAGE_SIZE );
+    mem_set( pa, 1, PAGE_SIZE );
 
     // 将该页内存回收到空闲链表中
     // 此处使用头插，所以最晚释放的页最先被重新分配
@@ -84,7 +107,7 @@ addr_t alloc_page() {
     kmem.head = b->next;
 
     // 将该页内存置 5，防止有残留数据和野指针
-    memset( b, 5, PAGE_SIZE );
+    mem_set( b, 5, PAGE_SIZE );
 
 
     return ( addr_t ) b;

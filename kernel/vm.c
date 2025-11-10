@@ -27,7 +27,7 @@ pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc ) {
     for ( int level = 2; level > 0; level-- ) {
         //printf( "walk level %d, pgtbl addr: %x\n", level, pgtbl );
 
-        pgtbl_entry_t* p_pte = &pgtbl[ PX( level, va ) ];
+        pgtbl_entry_t* p_pte = &pgtbl[PX( level, va )];
 
         //printf( "PTE addr: %x\n", p_pte );
 
@@ -56,13 +56,36 @@ pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc ) {
         //     pgtbl, level, ++pagetbl_cnt );
 
         // 分配到的新页表的内存必须清零
-        memset( pgtbl, 0, PAGE_SIZE );
+        mem_set( pgtbl, 0, PAGE_SIZE );
 
         // 将新分配的页内存的物理地址写入该页表项，并设置 PTE_V 位为 1
         *p_pte = ( PA2PTE( pgtbl ) | PTE_V );
     }
 
-    return &pgtbl[ PX( 0, va ) ];
+    return &pgtbl[PX( 0, va )];
+}
+
+u64 walkaddr( pgtbl_addr_t pagetable, u64 va ) {
+    pgtbl_entry_t* pte;
+    u64 pa;
+
+    if ( va >= MAXVA )
+        return 0;
+
+    pte = walk( pagetable, va, 0 );
+
+    if ( pte == 0 )
+        return 0;
+
+    if ( ( *pte & PTE_V ) == 0 )
+        return 0;
+
+    if ( ( *pte & PTE_U ) == 0 )
+        return 0;
+
+    pa = PTE2PA( *pte );
+
+    return pa;
 }
 
 /// @brief 将 va 地址开始的 size 大小的虚拟地址映射到物理地址 pa 开始 size 大小的内存上
@@ -159,7 +182,7 @@ pgtbl_addr_t kvm_make( void ) {
     // 为根页表分配一个物理页
     pgtbl_addr_t kpgtbl = ( pgtbl_addr_t ) alloc_page();
 
-    memset( kpgtbl, 0, PAGE_SIZE );
+    mem_set( kpgtbl, 0, PAGE_SIZE );
 
     // 初始化 UART，可读写
     kvm_map(
@@ -209,7 +232,7 @@ pgtbl_addr_t uvm_make( void ) {
         return 0;
     }
 
-    memset( upgtbl, 0, PAGE_SIZE );
+    mem_set( upgtbl, 0, PAGE_SIZE );
 
     return upgtbl;
 }
@@ -219,11 +242,11 @@ pgtbl_addr_t uvm_make( void ) {
 /// @param va 
 /// @param page_num 
 /// @param do_free 
-void uvm_unmap( pgtbl_addr_t pgtbl, u64 va, u64 page_num, int do_free ) {
-    u64 a;
+void uvm_unmap( pgtbl_addr_t pgtbl, addr_t va, u64 page_num, int do_free ) {
+    addr_t a;
     pgtbl_entry_t* pte;
 
-    if ( ( va % PAGE_SIZE ) != 0 )
+    if ( ( ( u64 ) va % PAGE_SIZE ) != 0 )
         panic( "uvmunmap: not aligned" );
 
     for ( a = va; a < va + page_num * PAGE_SIZE; a += PAGE_SIZE ) {
@@ -237,8 +260,8 @@ void uvm_unmap( pgtbl_addr_t pgtbl, u64 va, u64 page_num, int do_free ) {
 
         // 最后释放物理内存，并清空页表项
         if ( do_free ) {
-            u64 pa = PTE2PA( *pte );
-            kfree( ( void* ) pa );
+            addr_t pa = PTE2PA( *pte );
+            free_page( pa );
         }
 
         *pte = 0;
@@ -248,7 +271,7 @@ void uvm_unmap( pgtbl_addr_t pgtbl, u64 va, u64 page_num, int do_free ) {
 void free_walk( pgtbl_addr_t pagetable ) {
     // 总共会有 2^9 = 512 个 PTE
     for ( int i = 0; i < 512; i++ ) {
-        pgtbl_entry_t pte = pagetable[ i ];
+        pgtbl_entry_t pte = pagetable[i];
 
         if ( ( pte & PTE_V ) && ( pte & ( PTE_R | PTE_W | PTE_X ) ) == 0 ) {
             // 该 PTE 有效，且不是叶子节点，递归释放下一级页表
@@ -256,7 +279,7 @@ void free_walk( pgtbl_addr_t pagetable ) {
 
             free_walk( ( pgtbl_addr_t ) child );
 
-            pagetable[ i ] = 0;
+            pagetable[i] = 0;
 
             continue;
         }
@@ -284,26 +307,26 @@ void uvm_free( pgtbl_addr_t pgtbl, u64 size ) {
     free_walk( pgtbl );
 }
 
-addr_t mem_move( void* dst, const void* src, u64 n ) {
-    const char* s;
-    char* d;
+// addr_t mem_move( void* dst, const void* src, u64 n ) {
+//     const char* s;
+//     char* d;
 
-    if ( n == 0 )
-        return dst;
+//     if ( n == 0 )
+//         return dst;
 
-    s = src;
-    d = dst;
-    if ( s < d && s + n > d ) {
-        s += n;
-        d += n;
-        while ( n-- > 0 )
-            *--d = *--s;
-    } else
-        while ( n-- > 0 )
-            *d++ = *s++;
+//     s = src;
+//     d = dst;
+//     if ( s < d && s + n > d ) {
+//         s += n;
+//         d += n;
+//         while ( n-- > 0 )
+//             *--d = *--s;
+//     } else
+//         while ( n-- > 0 )
+//             *d++ = *s++;
 
-    return dst;
-}
+//     return dst;
+// }
 
 /// @brief 将整个页表的内容进行复制
 /// @param old 
@@ -312,11 +335,11 @@ addr_t mem_move( void* dst, const void* src, u64 n ) {
 /// @return 
 int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 size ) {
     pgtbl_entry_t* p_pte;
-    u64 pa, va;
+    addr_t pa, va;
     u64 flags;
     char* tmp;
 
-    for ( va = 0; va < size; va += PAGE_SIZE ) {
+    for ( va = 0; ( u64 ) va < size; va += PAGE_SIZE ) {
         if ( ( p_pte = walk( old, va, 0 ) ) == 0 ) {
             // 无效页表项
             continue;
@@ -330,21 +353,107 @@ int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 size ) {
         pa = PTE2PA( *p_pte );
         flags = PTE_FLAGS( *p_pte );
 
-        if ( ( tmp = kalloc() ) == 0 ) {
+        if ( ( tmp = alloc_page() ) == 0 ) {
             // 如果无法为 new 分配一块暂时使用内存，则直接返回 -1
-            uvmunmap( new, 0, va / PAGE_SIZE, 1 );
+            uvm_unmap( new, 0, ( u64 ) va / PAGE_SIZE, 1 );
             return -1;
         }
 
         mem_move( tmp, ( char* ) pa, PAGE_SIZE );
 
-        if ( map_pages( new, va, PAGE_SIZE, ( u64 ) tmp, flags ) != 0 ) {
+        if ( map_pages( new, va, PAGE_SIZE, tmp, flags ) != 0 ) {
             // 如果无法完成映射，同样
             free_page( tmp );
-            uvm_unmap( new, 0, va / PAGE_SIZE, 1 );
+            uvm_unmap( new, 0, ( u64 ) va / PAGE_SIZE, 1 );
 
             return -1;
         }
     }
+    return 0;
+}
+
+int is_mapped( pgtbl_addr_t pgtbl, addr_t va ) {
+    pgtbl_entry_t* pte = walk( pgtbl, va, 0 );
+
+    if ( pte == 0 ) {
+        return 0;
+    }
+
+    if ( *pte & PTE_V ) {
+        return 1;
+    }
+
+    return 0;
+}
+
+u64 vm_fault( pgtbl_addr_t pgtbl, u64 va, int read ) {
+    addr_t mem;
+
+    extern struct Process* curr_proc;
+
+    struct Process* p = curr_proc;
+
+    if ( va >= p->mem_size )
+        return 0;
+
+    va = PAGE_ROUNDDOWN( va );
+
+    if ( is_mapped( pgtbl, va ) ) {
+        return 0;
+    }
+
+    mem = alloc_page();
+
+    if ( mem == 0 )
+        return 0;
+
+    mem_set( ( void* ) mem, 0, PAGE_SIZE );
+
+    if ( map_pages( p->page_table, va, PAGE_SIZE, mem, PTE_W | PTE_U | PTE_R ) != 0 ) {
+        free_page( mem );
+
+        return 0;
+    }
+
+    return mem;
+}
+
+int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len ) {
+    u64 n;
+    addr_t va0, pa0;
+    pgtbl_entry_t* pte;
+
+    while ( len > 0 ) {
+        va0 = PAGE_ROUNDDOWN( ( u64 ) udst );
+
+        if ( va0 >= MAXVA )
+            return -1;
+
+        pa0 = walkaddr( upgtbl, va0 );
+
+        if ( pa0 == 0 ) {
+            if ( ( pa0 = vm_fault( upgtbl, va0, 0 ) ) == 0 ) {
+                return -1;
+            }
+        }
+
+        pte = walk( upgtbl, va0, 0 );
+
+        if ( ( *pte & PTE_W ) == 0 )
+            return -1;
+
+        n = PAGE_SIZE - ( udst - va0 );
+
+        if ( n > len )
+            n = len;
+
+        mem_move( ( void* ) ( pa0 + ( udst - va0 ) ), ksrc, n );
+
+        *( ( u64* ) &len ) -= n;
+        *( ( u64* ) &ksrc ) += n;
+
+        udst = va0 + PAGE_SIZE;
+    }
+
     return 0;
 }

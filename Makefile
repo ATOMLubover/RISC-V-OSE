@@ -5,7 +5,7 @@ LD = $(TOOLCHAIN)ld
 OBJCOPY = $(TOOLCHAIN)objcopy
 
 # 编译选项
-CFLAGS = -Wall -O2 -fno-omit-frame-pointer -ggdb
+CFLAGS = -Wall -fno-omit-frame-pointer -ggdb
 CFLAGS += -march=rv64g -mabi=lp64d
 CFLAGS += -mcmodel=medany -ffreestanding -nostdlib
 CFLAGS += -Ikernel/
@@ -14,6 +14,8 @@ CFLAGS += -Ikernel/
 KERNEL_SRCS = \
 	kernel/entry.S \
 	kernel/kernelvec.S \
+	kernel/swtch.S \
+	kernel/trampoline.S \
 	kernel/start.c \
 	kernel/uart.c \
 	kernel/console.c \
@@ -23,6 +25,8 @@ KERNEL_SRCS = \
 	kernel/riscv.c \
 	kernel/trap.c \
 	kernel/proc.c \
+	kernel/syscall.c \
+	user/usrsyscall.c \
 	main.c
 
 # 目标文件

@@ -6,7 +6,7 @@ int main();
 
 // stack0 的值（地址）由链接器自动确定，其定义为数组的根本原因只是为了
 // 在 .bss 段中分配一份足够大的空间作为栈空间而已
-__attribute__( ( aligned( 16 ) ) ) char stack0[ 4096 ];
+__attribute__( ( aligned( 16 ) ) ) char stack0[4096];
 
 void cleanup_bss() {
     for ( char* p = _bss_start; p < _bss_end; p++ ) {
@@ -15,10 +15,10 @@ void cleanup_bss() {
 }
 
 void call_main() {
-    // 初始化 UART
-    uart_init();
+    // // 初始化 UART
+    // uart_init();
 
-    printf( "UART initialized.\n" );
+    // printf( "UART initialized.\n" );
 
     // 初始化内存分配器
     kmem_init();
@@ -35,10 +35,14 @@ void call_main() {
 
     printf( "Trap handler initialized.\n" );
 
-    // 最后调用 main
-    if ( main() != 0 ) {
-        panic( "main() returned with error\n" );
-    }
+    // // 初始化进程子系统
+    // process_init();
+    // user_init();
+
+    // printf( "Process subsystem initialized.\n" );
+
+    // // 由此进入循环
+    // scheduler();
 
     // 正常情况下不应该返回，因此自旋
     while ( 1 );
@@ -90,27 +94,15 @@ void timer_init() {
     write_stimecmp( read_time() + 1000000 );
 }
 
-// void show_exception() {
-//     u64 mcause = read_mcause();
-//     u64 scause = read_scause();
-//     u64 sepc = read_spec();
-//     u64 sstatus = read_sstatus();
-
-//     printf( "Exception occurred!\n" );
-//     printf( "scause: 0x%x\n", scause );
-//     printf( "sepc:   0x%x\n", sepc );
-//     printf( "sstatus:0x%x\n", sstatus );
-// }
-
 /// @brief 内核入口函数，完成各种组件初始化
 void start() {
     // 清零 .bss 段
     cleanup_bss();
 
-    // // 初始化 UART
-    // uart_init();
+    // 初始化 UART
+    uart_init();
 
-    // printf( "UART initialized.\n" );
+    printf( "UART initialized.\n" );
 
     // 初始化委托中断和异常
     intr_init();

@@ -74,7 +74,7 @@ void kernel_trap() {
 
     // 虽然目前因为没有进程调度，所以没有 yield，不会导致其他 intr 产生
     // 但是仍然写上还原现场的代码
-    write_spec( sepc );
+    write_sepc( sepc );
     write_sstatus( sstatus );
 }
 
@@ -82,11 +82,11 @@ u64 user_trap() {
     int which_dev = 0;
 
     // 必须从用户态进入 trap
-    if ( ( r_sstatus() & SSTATUS_SPP ) != 0 )
+    if ( ( read_sstatus() & SSTATUS_SPP ) != 0 )
         panic( "usertrap: not from user mode" );
 
     // 由于此时在内核态，仍然使用 kernel_trap()
-    w_stvec( ( u64 ) kernelvec );
+    write_stvec( ( u64 ) kernelvec );
 
     extern struct Process* curr_proc;
 
@@ -94,21 +94,22 @@ u64 user_trap() {
     curr_proc->trapframe->epc = read_sepc();
 
     if ( read_scause() == 8 ) {
-        // // 系统调用
+        // 系统调用
 
-        // if ( killed( current_process ) )
-        //     kexit( -1 );
+        if ( is_killed( curr_proc ) )
+            kexit( -1 );
 
-        // // 注意这里需要将 epc 增加 4，以跳过 ecall 指令所指向的
-        // // 产生异常的那条指令
-        // current_process->trapframe->epc += 4;
+        // 注意这里需要将 epc 增加 4，以跳过 ecall 指令所指向的
+        // 产生异常的那条指令
+        curr_proc->trapframe->epc += 4;
 
-        // // 重新启动中断
-        // interrupt_on();
+        // 重新启动中断，因为这个时候我们读取完成了
+        // sepc、sstatus、scause 等寄存器的值
+        interrupt_on();
 
-        // syscall();
+        syscall();
 
-    } else if ( ( which_dev = devintr() ) != 0 ) {
+    } else if ( ( which_dev = handle_device_intr( read_scause() ) ) != 0 ) {
         // ok
     }
     // else if ( ( r_scause() == 15 || r_scause() == 13 ) &&
@@ -116,18 +117,18 @@ u64 user_trap() {
     //     // page fault on lazily-allocated page
     // } 
     else {
-        printf( "usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), curr_proc->pid );
-        printf( "            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval() );
+        printf( "usertrap(): unexpected scause 0x%lx pid=%d\n", read_scause(), curr_proc->pid );
+        printf( "            sepc=0x%lx stval=0x%lx\n", read_sepc(), read_stval() );
 
         // setkilled( current_process );
     }
 
-    if ( killed( curr_proc ) )
+    if ( is_killed( curr_proc ) )
         kexit( -1 );
 
-    // 如果是时钟中断，则进行调度
-    if ( which_dev == 2 )
-        yield();
+    // // 如果是时钟中断，则进行调度
+    // if ( which_dev == 2 )
+    //     yield();
 
     prepare_return();
 
