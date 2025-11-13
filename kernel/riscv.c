@@ -227,7 +227,7 @@ u64 read_sp() {
 
 /// @brief 刷新页表
 inline void sfence_vma() {
-    // the zero, zero means flush all TLB entries.
+    // 参数为 zero, zero 表示刷新所有 TLB 条目。
     asm volatile( "sfence.vma zero, zero" );
 }
 

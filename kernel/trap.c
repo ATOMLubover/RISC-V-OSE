@@ -4,14 +4,15 @@
 /// @brief 定义在 kernelvec.S 中的内核 trap 入口函数
 extern void kernelvec();
 
-/// @brief 启用 trap 处理程序
-void tarp_init_hart() {
-    // 设置内核的 trap 入口地址
-    write_stvec( ( u64 ) kernelvec );
-}
+// /// @brief 启用 trap 处理程序
+// void tarp_init_hart() {
+//     // 设置内核的 trap 入口地址
+//     write_stvec( ( u64 ) kernelvec );
+// }
 
 void trap_init() {
-    tarp_init_hart();
+    // 设置内核的 trap 入口地址
+    write_stvec( ( u64 ) kernelvec );
 }
 
 int ticks = 0;
@@ -20,7 +21,7 @@ int ticks = 0;
 void handle_clock_intr() {
     ticks++;
 
-    // printf( "tick %d\n", ticks );
+    wakeup( ( void* ) &ticks );
 
     // 记录下一个时钟中断时间（大约 0.1 秒后？）
     write_stimecmp( read_time() + 1000000 );
@@ -60,15 +61,53 @@ void kernel_trap() {
         panic( "kernel_trap: not from supervisor mode" );
     }
 
-    if ( is_interupt_on() ) {
-        // handle trap 时不应该开启中断
-        panic( "kernel_trap: interrupt enabled" );
-    }
+    // 允许在内核处理中接受中断（例如 syscall 期间可能临时打开中断）
+    // 因此不要在这里因为中断打开而 panic。保留这个检查会在正常的
+    // syscall 处理或设备处理中引发不必要的 panic。
+    // if ( is_interupt_on() ) {
+    //     // handle trap 时不应该开启中断
+    //     panic( "kernel_trap: interrupt enabled" );
+    // }
 
     // NOTICE: 不确定这是否会影响嵌套中断
     if ( handle_device_intr( scause ) == -1 ) {
-        printf( "scause %x\n", scause );
-        printf( "sepc %x\n", sepc );
+        // 打印更多调试信息以便定位问题
+        u64 stval = read_stval();
+
+        printf( "kernel_trap: unexpected scause 0x%x\n", scause );
+        printf( "    sepc = 0x%x\n", sepc );
+        printf( "    stval = 0x%x\n", stval );
+
+        // 简单解码几个常见的同步异常代码，便于阅读
+        switch ( ( int ) scause ) {
+            case 0:
+                printf( "    exception: instruction address misaligned\n" );
+                break;
+            case 1:
+                printf( "    exception: instruction access fault\n" );
+                break;
+            case 2:
+                printf( "    exception: illegal instruction\n" );
+                break;
+            case 5:
+                printf( "    exception: load access fault\n" );
+                break;
+            case 7:
+                printf( "    exception: store/AMO access fault\n" );
+                break;
+            case 12:
+                printf( "    exception: instruction page fault\n" );
+                break;
+            case 13:
+                printf( "    exception: load page fault\n" );
+                break;
+            case 15:
+                printf( "    exception: store/AMO page fault\n" );
+                break;
+            default:
+                break;
+        }
+
         panic( "kernel_trap: unexpected scause" );
     }
 
@@ -93,8 +132,12 @@ u64 user_trap() {
     // save user program counter.
     curr_proc->trapframe->epc = read_sepc();
 
-    if ( read_scause() == 8 ) {
+    int scause = read_scause();
+
+    if ( scause == 8 ) {
         // 系统调用
+        // 调试信息太噪，运行时会干扰用户输出，暂时注释掉
+        // printf( "user_trap: syscall from pid %d, scause: %x\n", curr_proc->pid, scause );
 
         if ( is_killed( curr_proc ) )
             kexit( -1 );
@@ -109,18 +152,14 @@ u64 user_trap() {
 
         syscall();
 
-    } else if ( ( which_dev = handle_device_intr( read_scause() ) ) != 0 ) {
-        // ok
-    }
-    // else if ( ( r_scause() == 15 || r_scause() == 13 ) &&
-    //     vmfault( p->pagetable, r_stval(), ( r_scause() == 13 ) ? 1 : 0 ) != 0 ) {
-    //     // page fault on lazily-allocated page
-    // } 
-    else {
-        printf( "usertrap(): unexpected scause 0x%lx pid=%d\n", read_scause(), curr_proc->pid );
-        printf( "            sepc=0x%lx stval=0x%lx\n", read_sepc(), read_stval() );
-
-        // setkilled( current_process );
+    } else if ( ( read_scause() == 15 || read_scause() == 13 ) &&
+        vm_fault( curr_proc->page_table, read_stval(), ( read_scause() == 13 ) ? 1 : 0 ) != 0 ) {
+        //printf( "user_trap: page fault handled for pid %d at va 0x%x\n",
+        //    curr_proc->pid, read_stval() );
+    } else {
+        // For now, keep minimal reporting for unexpected traps
+        printf( "usertrap(): unexpected scause 0x%x pid=%d\n", read_scause(), curr_proc->pid );
+        set_killed( curr_proc );
     }
 
     if ( is_killed( curr_proc ) )

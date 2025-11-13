@@ -2,28 +2,27 @@
 
 #define Reg(reg) ((volatile unsigned char *)(UART0 + (reg)))
 
-#define RHR 0                 // receive holding register (for input bytes)
-#define THR 0                 // transmit holding register (for output bytes)
-#define IER 1                 // interrupt enable register
+#define RHR 0                 // 接收保持寄存器（用于输入字节）
+#define THR 0                 // 发送保持寄存器（用于输出字节）
+#define IER 1                 // 中断使能寄存器
 #define IER_RX_ENABLE (1<<0)
 #define IER_TX_ENABLE (1<<1)
-#define FCR 2                 // FIFO control register
+#define FCR 2                 // FIFO 控制寄存器
 #define FCR_FIFO_ENABLE (1<<0)
 #define FCR_FIFO_CLEAR (3<<1) // clear the content of the two FIFOs
-#define ISR 2                 // interrupt status register
-#define LCR 3                 // line control register
+#define ISR 2                 // 中断状态寄存器
+#define LCR 3                 // 行控制寄存器
 #define LCR_EIGHT_BITS (3<<0)
-#define LCR_BAUD_LATCH (1<<7) // special mode to set baud rate
-#define LSR 5                 // line status register
-#define LSR_RX_READY (1<<0)   // input is waiting to be read from RHR
-#define LSR_TX_IDLE (1<<5)    // THR can accept another character to send
+#define LCR_BAUD_LATCH (1<<7) // 设置波特率的特殊模式
+#define LSR 5                 // 行状态寄存器
+#define LSR_RX_READY (1<<0)   // RHR 中有数据可读
+#define LSR_TX_IDLE (1<<5)    // THR 可以接受下一个要发送的字符
 
 #define ReadReg(reg) (*(Reg(reg)))
 #define WriteReg(reg, v) (*(Reg(reg)) = (v))
 
 /// @brief 初始化 UART
-void uart_init( void )
-{
+void uart_init( void ) {
     // 暂时不考虑以下内存式寄存器的细节
     WriteReg( IER, 0x00 );
     WriteReg( LCR, LCR_BAUD_LATCH );
@@ -38,8 +37,7 @@ void uart_init( void )
 
 /// @brief 通过 UART 发送一个字符
 /// @param c 待发送字符
-void uart_putc( char c )
-{
+void uart_putc( char c ) {
     // 这个地方把所有的错误处理全部删掉了，暂时不处理
 
     // 轮询检查 LSR 的 TX 空闲标志，确保 THR 都是空闲的
@@ -51,10 +49,8 @@ void uart_putc( char c )
 
 /// @brief 通过 UART 发送一个字符串，底层调用 uart_putc
 /// @param s 待发送字符串
-void uart_puts( char* s )
-{
-    while ( *s )
-    {
+void uart_puts( char* s ) {
+    while ( *s ) {
         uart_putc( *s );
         s++;
     }

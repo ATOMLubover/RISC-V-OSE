@@ -15,34 +15,37 @@ void cleanup_bss() {
 }
 
 void call_main() {
-    // // 初始化 UART
-    // uart_init();
+    // 初始化 UART
+    uart_init();
 
     // printf( "UART initialized.\n" );
 
     // 初始化内存分配器
     kmem_init();
 
-    printf( "Memory allocator initialized.\n" );
+    // printf( "Memory allocator initialized.\n" );
 
     // 初始化内核页表
     kvm_init();
 
-    printf( "Kernel page table initialized.\n" );
+    // printf( "Kernel page table initialized.\n" );
 
     // 初始化 trap 处理程序
     trap_init();
 
-    printf( "Trap handler initialized.\n" );
+    // printf( "Trap handler initialized.\n" );
 
-    // // 初始化进程子系统
-    // process_init();
-    // user_init();
+    // 初始化进程子系统
+    process_init();
 
     // printf( "Process subsystem initialized.\n" );
 
-    // // 由此进入循环
-    // scheduler();
+    user_init();
+
+    // printf( "User process initialized.\n" );
+
+    // 由此进入循环
+    scheduler();
 
     // 正常情况下不应该返回，因此自旋
     while ( 1 );
@@ -71,6 +74,11 @@ void intr_init() {
 
     // 开启 S 模式的总中断开关
     write_sstatus( read_sstatus() | SSTATUS_SIE );
+
+    // // FIXME: 是否需要这样初始化？（为了在 timecmp 之前写入 handler）
+    // extern void trap_init_hart();
+
+    // trap_init_hart();
 }
 
 void enable_physical_protection() {
@@ -90,19 +98,15 @@ void timer_init() {
     // 这里允许 S 模式下访问 mcounteren 的第 1 位（代表 time 寄存器）
     write_mcounteren( read_mcounteren() | 1L << 1 );
 
-    // 设置下一个时钟中断时间（大约 0.1 秒后？）
-    write_stimecmp( read_time() + 1000000 );
+    // FIXME
+    // 设置下一个时钟中断时间（大约 1 秒后，留足启动时间）
+    write_stimecmp( read_time() + 10000000 );
 }
 
 /// @brief 内核入口函数，完成各种组件初始化
 void start() {
     // 清零 .bss 段
     cleanup_bss();
-
-    // 初始化 UART
-    uart_init();
-
-    printf( "UART initialized.\n" );
 
     // 初始化委托中断和异常
     intr_init();

@@ -7,6 +7,7 @@
 #define SYSCALL_WAIT 2
 #define SYSCALL_EXIT 3
 #define SYSCALL_GETPID 4
+#define SYSCALL_PRINT 5
 
 void syscall();
 

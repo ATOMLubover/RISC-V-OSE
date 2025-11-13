@@ -84,7 +84,9 @@ struct Process {
 
     pgtbl_addr_t page_table;
 
+    /// @brief 进程的 trapframe，保存了用户态下寄存器状态
     struct TrapFrame* trapframe;
+    /// @brief 进程的上下文，用于内核态下的上下文切换
     struct Context context;
 
     addr_t kstack;

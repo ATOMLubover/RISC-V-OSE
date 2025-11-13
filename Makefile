@@ -5,10 +5,13 @@ LD = $(TOOLCHAIN)ld
 OBJCOPY = $(TOOLCHAIN)objcopy
 
 # 编译选项
-CFLAGS = -Wall -fno-omit-frame-pointer -ggdb
+CFLAGS = -Wall -O2 -fno-omit-frame-pointer -ggdb
 CFLAGS += -march=rv64g -mabi=lp64d
 CFLAGS += -mcmodel=medany -ffreestanding -nostdlib
 CFLAGS += -Ikernel/
+
+# 用户程序编译选项
+USER_CFLAGS = -Wall -O2 -march=rv64g -mabi=lp64d -nostdlib -ffreestanding -Iuser/ -Ikernel/
 
 # 源文件
 KERNEL_SRCS = \
@@ -26,14 +29,17 @@ KERNEL_SRCS = \
 	kernel/trap.c \
 	kernel/proc.c \
 	kernel/syscall.c \
-	user/usrsyscall.c \
-	main.c
+	kernel/kexec.c \
+	kernel/userprog.c
+
+# 用户程序源文件
+USER_SRCS = main.c user/usrsyscall.c
 
 # 目标文件
 OBJS = $(patsubst %.S,%.o,$(patsubst %.c,%.o,$(KERNEL_SRCS)))
 
 # 默认目标
-all: kernel.bin
+all: kernel.bin user_main.bin
 
 # 编译规则
 %.o: %.S
@@ -41,6 +47,25 @@ all: kernel.bin
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# 用户程序编译
+user/%.o: user/%.c
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+main.o: main.c
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+user_main.elf: main.o user/usrsyscall.o
+	$(LD) -Ttext=0 -o $@ $^
+
+user_main.bin: user_main.elf
+	$(OBJCOPY) -O binary $< $@
+
+kernel/userprog_data.h: user_main.bin
+	./scripts/bin2c.sh $< $@ user_main_bin
+
+# 默认目标
+all: kernel.bin kernel/userprog_data.h
 
 # 链接内核
 kernel.elf: $(OBJS) kernel.ld
@@ -52,10 +77,11 @@ kernel.bin: kernel.elf
 
 # 清理
 clean:
-	rm -f kernel.elf kernel.bin $(OBJS)
+	rm -f kernel.elf kernel.bin $(OBJS) user_main.elf user_main.bin main.o user/usrsyscall.o
 
 # 运行QEMU
 run: kernel.bin
 	qemu-system-riscv64 -machine virt -bios none \
 		-kernel kernel.bin \
+		-m 256M \
 		-nographic

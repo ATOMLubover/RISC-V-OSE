@@ -38,10 +38,15 @@ void argaddr( int n, u64* ip ) {
 }
 
 u64 syscall_fork() {
-    return (u64) kfork();
+    // debug: syscall entry
+    // printf( "syscall_fork: called by pid %d\n", curr_proc->pid );
+
+    return ( u64 ) kfork();
 }
 
 u64 syscall_exit() {
+    // printf( "syscall_exit: called by pid %d\n", curr_proc->pid );
+
     int status;
 
     argint( 0, &status );
@@ -52,6 +57,8 @@ u64 syscall_exit() {
 }
 
 u64 syscall_wait() {
+    // printf( "syscall_wait: called by pid %d\n", curr_proc->pid );
+
     u64* status;
 
     argaddr( 0, ( u64* ) &status );
@@ -60,7 +67,25 @@ u64 syscall_wait() {
 }
 
 u64 syscall_getpid() {
+    // printf( "syscall_getpid: returning pid %d\n", curr_proc->pid );
+
     return ( u64 ) curr_proc->pid;
+}
+
+u64 syscall_print() {
+    char* s;
+
+    argaddr( 0, ( u64* ) &s );
+    
+    char buf[256];
+    
+    if ( copy_u2k( curr_proc->page_table, ( addr_t ) buf, ( addr_t ) s, sizeof( buf ) ) != 0 ) {
+        return -1;
+    }
+    
+    printf( "%s", buf );
+
+    return 0;
 }
 
 /// @brief 系统调用处理函数指针数组
@@ -69,20 +94,25 @@ static u64( *syscalls[] )( void ) = {
     [SYSCALL_WAIT] syscall_wait,
     [SYSCALL_EXIT] syscall_exit,
     [SYSCALL_GETPID] syscall_getpid,
+    [SYSCALL_PRINT] syscall_print,
 };
 
 void syscall() {
     struct Process* proc = curr_proc;
-
     u64 syscall_num = proc->trapframe->a7;
 
-    if (syscall_num <= 0 || syscall_num >= NELEM( syscalls ) || syscalls[syscall_num] == 0) {
-        printf( "Unknown syscall %d from process %d\n", syscall_num, proc->pid );
+    if ( syscall_num <= 0 || syscall_num >= NELEM( syscalls ) || syscalls[syscall_num] == 0 ) {
+        printf( "Unknown syscall %d from process %d\n", (int)syscall_num, proc->pid );
 
         proc->trapframe->a0 = ( u64 ) -1;
 
         return;
     }
 
+    u64 sstatus = read_sstatus();
+    write_sstatus( sstatus | SSTATUS_SUM );
+
     proc->trapframe->a0 = syscalls[syscall_num]();
+
+    write_sstatus( sstatus );
 }    

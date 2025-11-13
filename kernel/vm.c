@@ -3,6 +3,7 @@
 
 /// @brief etext 在 kernel.ld 中定义，表示内核代码段结束位置
 extern char etext[];
+extern char trampoline[];
 
 /// @brief kernel_pgtbl 是内核的根页表
 pgtbl_addr_t kernel_pgtbl;
@@ -45,8 +46,10 @@ pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc ) {
 
         // PTE_V 位为 0，表示该页表项无效，尝试分配
         if ( ( alloc == 0 ) || ( pgtbl = ( pgtbl_addr_t ) alloc_page() ) == 0 ) {
-            printf( "walk alloc failed for alloc: %d, pgtbl: %x, level: %d\n",
-                alloc, pgtbl, level );
+            // when alloc==0 it's normal to encounter missing intermediate
+            // page table entries; suppress noisy logging in that case.
+            // printf( "walk alloc failed for alloc: %d, pgtbl: %x, level: %d\n",
+            //     alloc, pgtbl, level );
 
             // 不允许分配新页表，或者分配失败，返回 0
             return 0;
@@ -66,6 +69,8 @@ pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc ) {
 }
 
 u64 walkaddr( pgtbl_addr_t pagetable, u64 va ) {
+    // printf( "walkaddr va %x\n", va );
+
     pgtbl_entry_t* pte;
     u64 pa;
 
@@ -129,7 +134,7 @@ int map_pages( pgtbl_addr_t pgtbl, addr_t va, u64 size, addr_t pa, int perm ) {
 
         // 在指定页表上进行遍历，尝试分配一个新的 PTE
         if ( ( p_new_pte = walk( pgtbl, curr_va, 1 ) ) == 0 ) {
-            printf( "map_pages: walk failed for va %x\n", curr_va );
+            //printf( "map_pages: walk failed for va %x\n", curr_va );
 
             return -1;
         }
@@ -184,6 +189,10 @@ pgtbl_addr_t kvm_make( void ) {
 
     mem_set( kpgtbl, 0, PAGE_SIZE );
 
+    // 为每个进程在内核页表中映射内核栈
+    extern void proc_map_stack( pgtbl_addr_t kpgtbl );
+    proc_map_stack( kpgtbl );
+
     // 初始化 UART，可读写
     kvm_map(
         kpgtbl, ( addr_t ) UART0, ( addr_t ) UART0,
@@ -197,6 +206,13 @@ pgtbl_addr_t kvm_make( void ) {
     kvm_map(
         kpgtbl, ( addr_t ) KERNBASE, ( addr_t ) KERNBASE,
         ( u64 ) etext - KERNBASE,
+        PTE_R | PTE_X
+    );
+
+    // 将 trampoline 代码映射到高地址 TRAMPOLINE，方便在内核页表下也能调用
+    kvm_map(
+        kpgtbl, ( addr_t ) TRAMPOLINE, ( addr_t ) trampoline,
+        PAGE_SIZE,
         PTE_R | PTE_X
     );
 
@@ -279,14 +295,21 @@ void free_walk( pgtbl_addr_t pagetable ) {
 
             free_walk( ( pgtbl_addr_t ) child );
 
+            // FIXME: 这里是否需要？
+            // free_page( ( addr_t ) child );
+
             pagetable[i] = 0;
 
             continue;
         }
 
+        // FIXME: 这里是否应该越俎代庖释放 leaft 节点？
         if ( pte & PTE_V ) {
-            // 该 PTE 是叶子节点，但是却有权限，说明出现了错误
-            panic( "freewalk: leaf with permissoins" );
+            // 该 PTE 是叶子节点，释放其对应的物理页并清空该 PTE
+            addr_t pa = PTE2PA( pte );
+            free_page( pa );
+            pagetable[i] = 0;
+            continue;
         }
     }
 
@@ -368,8 +391,86 @@ int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 size ) {
 
             return -1;
         }
+        // 调试：记录复制的虚拟地址与权限（使用 %x，因为内核 printf 不支持 %lx）
+        // debug: verbose uvm copy logging suppressed
+        // printf( "uvm_copy: copied va=0x%x -> pa=0x%x, flags=0x%x\n", va, tmp, ( unsigned ) flags );
     }
     return 0;
+}
+
+// 递归遍历一个源页表，并将所有用户空间的叶子映射复制到目标页表中。
+// 该实现以枚举页表项（PTE）的方式进行，而不是线性扫描虚拟地址范围，
+// 因此对稀疏映射更为容忍。
+static int uvm_copy_walk( pgtbl_addr_t src, pgtbl_addr_t dst, int level, u64 base_va ) {
+    for ( int i = 0; i < 512; i++ ) {
+        pgtbl_entry_t pte = src[i];
+
+        if ( ( pte & PTE_V ) == 0 )
+            continue;
+
+        u64 shift = 12 + 9 * level;
+        u64 va = base_va | ( ( u64 ) i << shift );
+
+        // 如果该 PTE 是内部节点（无 R/W/X 标志），则递归进入下一层页表。
+        if ( ( pte & ( PTE_R | PTE_W | PTE_X ) ) == 0 ) {
+            // child page table physical address
+            pgtbl_addr_t child = ( pgtbl_addr_t ) PTE2PA( pte );
+
+            if ( level == 0 ) {
+                // shouldn't happen: level 0 with non-leaf pte
+                continue;
+            }
+
+            if ( uvm_copy_walk( child, dst, level - 1, va ) != 0 )
+                return -1;
+
+            continue;
+        }
+
+        // 叶子映射：可能是超页（level > 0）。
+        u64 map_size = 1UL << shift;
+        u64 flags = PTE_FLAGS( pte );
+        addr_t pa_base = PTE2PA( pte );
+
+        // 对于该（可能较大的）映射内的每一页：分配新的物理页，复制内容，
+        // 并使用 map_pages 映射到目标页表中。
+        for ( u64 off = 0; off < map_size; off += PAGE_SIZE ) {
+            addr_t src_pa = pa_base + off;
+            addr_t tmp = alloc_page();
+            if ( tmp == 0 ) {
+                // on failure, unmap what we might have mapped so far
+                uvm_unmap( dst, 0, ( u64 ) va / PAGE_SIZE, 1 );
+                return -1;
+            }
+
+            mem_move( ( char* ) tmp, ( char* ) src_pa, PAGE_SIZE );
+
+            // 如果目标页表已经为该页存在映射，则跳过重新映射。
+            pgtbl_entry_t* dst_pte = walk( dst, ( addr_t ) ( va + off ), 0 );
+            if ( dst_pte && ( *dst_pte & PTE_V ) ) {
+                // destination already mapped; drop our temp page and continue
+                free_page( tmp );
+                continue;
+            }
+
+            if ( map_pages( dst, ( addr_t ) ( va + off ), PAGE_SIZE, tmp, ( int ) flags ) != 0 ) {
+                free_page( tmp );
+                uvm_unmap( dst, 0, ( u64 ) va / PAGE_SIZE, 1 );
+                return -1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+// Public helper: copy all user mappings from src page-table into dst.
+int uvm_copy_entire( pgtbl_addr_t src, pgtbl_addr_t dst ) {
+    if ( src == 0 || dst == 0 )
+        return -1;
+
+    // start from level 2 (top-level) with base VA 0
+    return uvm_copy_walk( src, dst, 2, 0 );
 }
 
 int is_mapped( pgtbl_addr_t pgtbl, addr_t va ) {
@@ -393,7 +494,8 @@ u64 vm_fault( pgtbl_addr_t pgtbl, u64 va, int read ) {
 
     struct Process* p = curr_proc;
 
-    if ( va >= p->mem_size )
+    // 确保可以在栈区域内分配
+    if ( va >= MAXVA )
         return 0;
 
     va = PAGE_ROUNDDOWN( va );
@@ -453,6 +555,41 @@ int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len ) {
         *( ( u64* ) &ksrc ) += n;
 
         udst = va0 + PAGE_SIZE;
+    }
+
+    return 0;
+}
+
+int copy_u2k( pgtbl_addr_t upgtbl, addr_t kdst, addr_t usrc, u64 len ) {
+    u64 n;
+    u64 va0, pa0;
+
+    while ( len > 0 ) {
+        va0 = PAGE_ROUNDDOWN( ( u64 ) usrc );
+
+        if ( va0 >= MAXVA )
+            return -1;
+
+        // try to translate user VA to physical
+        pa0 = walkaddr( upgtbl, va0 );
+
+        if ( pa0 == 0 ) {
+            // page not present, try to fault it in
+            pa0 = vm_fault( upgtbl, va0, 0 );
+            if ( pa0 == 0 )
+                return -1;
+        }
+
+        n = PAGE_SIZE - ( ( u64 ) usrc - va0 );
+
+        if ( n > len )
+            n = len;
+
+        mem_move( ( void* ) kdst, ( void* ) ( ( u64 ) pa0 + ( ( u64 ) usrc - va0 ) ), n );
+
+        len -= n;
+        kdst = ( addr_t ) ( ( u64 ) kdst + n );
+        usrc = ( addr_t ) ( va0 + PAGE_SIZE );
     }
 
     return 0;

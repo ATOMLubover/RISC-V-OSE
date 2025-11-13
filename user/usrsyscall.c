@@ -22,6 +22,7 @@ int sys_fork() {
 /// @return 
 int sys_wait( int* status ) {
     int ret;
+
     asm volatile(
         "mv a0, %1\n"    // a0 = status指针
         "li a7, %2\n"
@@ -60,9 +61,21 @@ int sys_getpid() {
         "ecall\n"
         "mv %0, a0"
         : "=r"( ret )
-        : "i"( 4 )
+        : "i"( SYS_GETPID )
         : "memory"
         );
 
     return ret;
+}
+
+/// @brief 打印字符串
+/// @param s 
+void sys_print( const char* s ) {
+    asm volatile(
+        "mv a0, %0\n"
+        "li a7, %1\n"
+        "ecall\n"
+        : : "r"( s ), "i"( SYS_PRINT )
+        : "memory"
+        );
 }
