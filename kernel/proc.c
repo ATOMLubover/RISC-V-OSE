@@ -62,16 +62,6 @@ void process_init() {
         proc->kstack = KSTACK( ( int ) ( proc - processes ) );
     }
 
-    // // 不知道 xv6 的 cpu context 到底是怎么初始化的，
-    // // 因此直接在这里分配一个新的页面作为 scheduler context
-    // sched_context = ( struct Context* ) alloc_page();
-    // if ( sched_context == 0 ) {
-    //     panic( "process_init: alloc_page for sched_context failed" );
-    // }
-
-    // sched_context->ra = ( u64 ) scheduler;
-    // sched_context->sp = ( u64 ) ( ( addr_t ) sched_context + PAGE_SIZE );
-
     // 初始化 scheduler context，供第一次 swtch 使用
     sched_context = ( struct Context* ) alloc_page();
     if ( sched_context == 0 ) {

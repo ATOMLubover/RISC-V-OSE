@@ -1,5 +1,6 @@
 # 这段代码会被 kernel.ld 加载到 0x80000000 处并执行
 .section .text
+
 .global _entry
 _entry:
         # stack0 定义于 start.c 的 __attribute__ ((aligned (16))) char stack0[4096 * NCPU];

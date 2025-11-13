@@ -71,6 +71,7 @@ struct TrapFrame {
     /* 280 */ u64 t6;
 };
 
+/// @brief 进程的核心定义
 struct Process {
     int pid;
     struct Process* parent;
