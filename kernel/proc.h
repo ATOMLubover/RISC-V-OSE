@@ -7,7 +7,7 @@ struct Context {
     u64 ra;
     u64 sp;
 
-    // callee-saved
+    // 被调用者保存寄存器（callee-saved）
     u64 s0;
     u64 s1;
     u64 s2;
@@ -22,7 +22,7 @@ struct Context {
     u64 s11;
 };
 
-/// @brief 从上到下依次为一个进程的生命周期
+/// @brief 进程状态枚举（按从未使用到僵尸的生命周期顺序）
 enum EnumProcState {
     UNUSED,
     USED,
@@ -32,12 +32,13 @@ enum EnumProcState {
     ZOMBIE
 };
 
+/// @brief 保存用户态寄存器的 trapframe 结构
 struct TrapFrame {
-    /*   0 */ u64 kernel_satp;   // kernel page table
-    /*   8 */ u64 kernel_sp;     // top of process's kernel stack
-    /*  16 */ u64 kernel_trap;   // usertrap()
-    /*  24 */ u64 epc;           // saved user program counter
-    /*  32 */ u64 kernel_hartid; // saved kernel tp
+    /*   0 */ u64 kernel_satp;   // 内核页表（返回时使用）
+    /*   8 */ u64 kernel_sp;     // 进程内核栈顶
+    /*  16 */ u64 kernel_trap;   // 内核的 trap 入口（user_trap）
+    /*  24 */ u64 epc;           // 保存的用户程序计数器
+    /*  32 */ u64 kernel_hartid; // 保存的内核 hartid
     /*  40 */ u64 ra;
     /*  48 */ u64 sp;
     /*  56 */ u64 gp;
@@ -71,6 +72,8 @@ struct TrapFrame {
     /* 280 */ u64 t6;
 };
 
+#define NOFILE 16
+
 /// @brief 进程的核心定义
 struct Process {
     int pid;
@@ -93,6 +96,9 @@ struct Process {
     addr_t kstack;
 
     u64 mem_size;
+
+    struct File* ofile[NOFILE];  // Open files
+    struct Inode* cwd;           // Current directory
 };
 
 #endif // !_PROC_H_

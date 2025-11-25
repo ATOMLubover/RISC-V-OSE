@@ -88,6 +88,12 @@ u64 syscall_print() {
     return 0;
 }
 
+extern u64 sys_open(void);
+extern u64 sys_read(void);
+extern u64 sys_write(void);
+extern u64 sys_close(void);
+extern u64 sys_dup(void);
+
 /// @brief 系统调用处理函数指针数组
 static u64( *syscalls[] )( void ) = {
     [SYSCALL_FORK] syscall_fork,
@@ -95,6 +101,11 @@ static u64( *syscalls[] )( void ) = {
     [SYSCALL_EXIT] syscall_exit,
     [SYSCALL_GETPID] syscall_getpid,
     [SYSCALL_PRINT] syscall_print,
+    [SYSCALL_OPEN] sys_open,
+    [SYSCALL_READ] sys_read,
+    [SYSCALL_WRITE] sys_write,
+    [SYSCALL_CLOSE] sys_close,
+    [SYSCALL_DUP] sys_dup,
 };
 
 void syscall() {

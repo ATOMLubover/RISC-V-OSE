@@ -3,6 +3,10 @@
 
 typedef unsigned long long u64;
 
+typedef unsigned short u16;
+
+typedef unsigned u32;
+
 typedef void* addr_t;
 
 /// @brief pgtbl_entry_t 表示页表项
@@ -103,3 +107,4 @@ int kexec( const char* path, char* const argv[] );
 #include "riscv.h"
 #include "proc.h"
 #include "syscall.h"
+#include "fs.h"

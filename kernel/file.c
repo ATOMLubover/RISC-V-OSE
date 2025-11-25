@@ -1,131 +1,112 @@
 #include "file.h"
+#include "fs.h"
+#include "defs.h"
 
 #define FILE_TABLE_SIZE 16
-#define FILE_DATA_CAP PAGE_SIZE
 
-static struct File file_table[FILE_TABLE_SIZE];
-static char file_storage[FILE_TABLE_SIZE][FILE_DATA_CAP];
-static int file_used[FILE_TABLE_SIZE];
+struct {
+    struct File file[FILE_TABLE_SIZE];
+} ftable;
 
-static int file_index( struct File* f ) {
-    if ( !f ) {
-        return -1;
-    }
-
-    if ( f < file_table || f >= file_table + FILE_TABLE_SIZE ) {
-        return -1;
-    }
-
-    return ( int ) ( f - file_table );
+/// @brief 初始化文件表（单线程无需锁）
+void file_init( void ) {
+    // 单线程：不需要锁
 }
 
-static void reset_file_slot( int idx ) {
-    mem_set( ( addr_t ) &file_table[idx], 0, sizeof( struct File ) );
-    mem_set( ( addr_t ) file_storage[idx], 0, FILE_DATA_CAP );
-
-    file_table[idx].data = 0;
-
-    file_used[idx] = 0;
-}
-
+/// @brief 从内核文件表中分配一个 `struct File`
 struct File* alloc_file() {
-    for ( int i = 0; i < FILE_TABLE_SIZE; i++ ) {
-        if ( file_used[i] ) {
-            continue;
+    struct File* f;
+
+    for ( f = ftable.file; f < ftable.file + FILE_TABLE_SIZE; f++ ) {
+        if ( f->ref == 0 ) {
+            f->ref = 1;
+            return f;
         }
-
-        file_used[i] = 1;
-
-        mem_set( ( addr_t ) &file_table[i], 0, sizeof( struct File ) );
-
-        mem_set( ( addr_t ) file_storage[i], 0, FILE_DATA_CAP );
-
-        file_table[i].data = file_storage[i];
-
-        return &file_table[i];
     }
-
     return 0;
 }
 
-void close_file( struct File* f ) {
-    int idx = file_index( f );
-
-    if ( idx < 0 ) {
-        return;
-    }
-
-    reset_file_slot( idx );
-}
-
+/// @brief 增加文件引用计数并返回该文件指针
 struct File* duplicate_file( struct File* f ) {
-    if ( !f ) {
-        return 0;
-    }
-
-    struct File* nf = alloc_file();
-
-    if ( !nf ) {
-        return 0;
-    }
-
-    nf->type = f->type;
-    nf->readable = f->readable;
-    nf->writable = f->writable;
-    nf->size = f->size;
-
-    u64 copy_len = f->size;
-
-    if ( copy_len > FILE_DATA_CAP ) {
-        copy_len = FILE_DATA_CAP;
-    }
-
-    mem_move( nf->data, f->data, copy_len );
-
-    return nf;
+    if ( f->ref < 1 )
+        panic( "filedup" );
+    f->ref++;
+    return f;
 }
 
-int read_file( struct File* f, addr_t addr, u64 len, u64 offset ) {
-    if ( !f || !f->readable ) {
-        return -1;
+/// @brief 关闭文件（减少引用计数，必要时释放资源）
+void close_file( struct File* f ) {
+    struct File ff;
+
+    if ( f->ref < 1 )
+        panic( "fileclose" );
+    f->ref--;
+    if ( f->ref > 0 )
+        return;
+
+    ff = *f;
+    f->ref = 0;
+    f->type = FILE_NONE;
+
+    if ( ff.type == FILE_INODE ) {
+        // begin_op();
+        inode_put( ff.ip );
+        // end_op();
     }
-
-    if ( offset >= f->size ) {
-        return 0;
-    }
-
-    u64 available = f->size - offset;
-
-    if ( len > available ) {
-        len = available;
-    }
-
-    if ( len > FILE_DATA_CAP ) {
-        len = FILE_DATA_CAP;
-    }
-
-    mem_move( ( void* ) addr, f->data + offset, len );
-
-    return ( int ) len;
 }
 
-int write_file( struct File* f, addr_t addr, u64 len, u64 offset ) {
-    if ( !f || !f->writable ) {
+/// @brief 获取文件元信息并复制到用户空间（暂留占位）
+int filestat( struct File* f, u64 addr ) {
+    // struct stat st;
+
+    if ( f->type == FILE_INODE ) {
+        inode_lock( f->ip );
+        // stati(f->ip, &st);
+        iunlock( f->ip );
+        // if(copyout(myproc()->pagetable, addr, (char *)&st, sizeof(st)) < 0)
+        //   return -1;
+        return 0;
+    }
+    return -1;
+}
+
+/// @brief 从打开的文件中读取数据
+/// @param f 文件对象
+/// @param addr 目的内存地址（内核虚拟地址）
+/// @param len 要读取的字节数
+int read_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
+    int r = 0;
+
+    if ( f->readable == 0 )
         return -1;
+
+    if ( f->type == FILE_INODE ) {
+        inode_lock( f->ip );
+        if ( ( r = read_inode( f->ip, 1, addr, f->off, len ) ) > 0 )
+            f->off += r;
+        iunlock( f->ip );
     }
+    return r;
+}
 
-    u64 end = offset + len;
+/// @brief 向打开的文件写入数据
+/// @param f 文件对象
+/// @param addr 源内存地址（内核虚拟地址）
+/// @param len 要写入的字节数
+int write_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
+    int r = 0;
 
-    if ( end > FILE_DATA_CAP ) {
+    if ( f->writable == 0 )
         return -1;
+
+    if ( f->type == FILE_INODE ) {
+        // begin_op();
+        inode_lock( f->ip );
+        if ( ( r = write_inode( f->ip, 1, addr, f->off, len ) ) > 0 )
+            f->off += r;
+        iunlock( f->ip );
+        // end_op();
     }
-
-    mem_move( f->data + offset, ( void* ) addr, len );
-
-    if ( end > f->size ) {
-        f->size = end;
-    }
-
-    return ( int ) len;
+    return r;
 }
 

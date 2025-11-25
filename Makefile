@@ -30,7 +30,12 @@ KERNEL_SRCS = \
 	kernel/proc.c \
 	kernel/syscall.c \
 	kernel/kexec.c \
-	kernel/userprog.c
+	kernel/userprog.c \
+	kernel/bio.c \
+	kernel/fs.c \
+	kernel/file.c \
+	kernel/virtio_disk.c \
+	kernel/sysfile.c
 
 # 用户程序源文件
 USER_SRCS = main.c user/usrsyscall.c
@@ -80,8 +85,16 @@ clean:
 	rm -f kernel.elf kernel.bin $(OBJS) user_main.elf user_main.bin main.o user/usrsyscall.o
 
 # 运行QEMU
-run: kernel.bin
-	qemu-system-riscv64 -machine virt -bios none \
-		-kernel kernel.bin \
-		-m 256M \
-		-nographic
+run: kernel.bin fs.img
+	qemu-system-riscv64 -machine virt -bios none 
+		-kernel kernel.bin 
+		-m 256M 
+		-nographic 
+		-drive file=fs.img,if=none,format=raw,id=x0 
+		-device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+mkfs: mkfs.c kernel/fs.h
+	gcc -Werror -Wall -Ikernel -o mkfs mkfs.c
+
+fs.img: mkfs
+	./mkfs fs.img

@@ -8,98 +8,86 @@ int main();
 // 在 .bss 段中分配一份足够大的空间作为栈空间而已
 __attribute__( ( aligned( 16 ) ) ) char stack0[4096];
 
+/// @brief 清零 .bss 段
 void cleanup_bss() {
     for ( char* p = _bss_start; p < _bss_end; p++ ) {
         *p = 0;
     }
 }
 
+/// @brief 在 S 模式下调用的主函数入口，负责初始化各个子系统并进入调度
 void call_main() {
     // 初始化 UART
     uart_init();
 
-    // printf( "UART initialized.\n" );
-
     // 初始化内存分配器
     kmem_init();
-
-    // printf( "Memory allocator initialized.\n" );
 
     // 初始化内核页表
     kvm_init();
 
-    // printf( "Kernel page table initialized.\n" );
-
-    // 初始化 trap 处理程序
+    // 初始化 trap（中断/异常）处理
     trap_init();
-
-    // printf( "Trap handler initialized.\n" );
 
     // 初始化进程子系统
     process_init();
 
-    // printf( "Process subsystem initialized.\n" );
+    // 初始化 virtio 磁盘、块缓存、inode 与文件表
+    virtio_disk_init();
+    buf_init();
 
+    // 初始化用户进程和启动调度
     user_init();
 
-    // printf( "User process initialized.\n" );
-
-    // 由此进入循环
+    // 进入调度循环（正常不应返回）
     scheduler();
 
-    // 正常情况下不应该返回，因此自旋
     while ( 1 );
 }
 
+/// @brief 配置 mstatus 使得 mret 跳转到 S 模式并设置返回地址为 call_main
 void perm_init() {
-    // 设置 mstatus 寄存器的 MPP 位为 S 模式
-    // 用于在发生中断、异常时切换到 S 模式进行处理
     u64 mstatus = read_mstatus();
 
     mstatus = ( mstatus & ~MSTATUS_MPP_MASK ) | MSTATUS_MPP_S;
 
     write_mstatus( mstatus );
 
-    // 设置 mret 地址为 call_main 函数
+    // 设置 mret 返回地址为 call_main
     write_mepc( ( u64 ) call_main );
 }
 
+/// @brief 初始化中断委托与 S 模式下的中断使能
 void intr_init() {
-    // 将所有中断和异常都委托给 S 模式处理
+    // 将常见中断/异常委托到 S 模式处理
     write_medeleg( 0xffff );
     write_mideleg( 0xffff );
 
-    // 使能 S 模式下的外部中断和定时器中断
-    write_sie( read_sie() | SIE_SEIE | SIE_STIE );
+    // 使能 S 模式下的定时器中断（外部中断暂未使用）
+    write_sie( read_sie() | SIE_STIE );
 
-    // 开启 S 模式的总中断开关
+    // 打开 S 模式的中断开关
     write_sstatus( read_sstatus() | SSTATUS_SIE );
-
-    // // FIXME: 是否需要这样初始化？（为了在 timecmp 之前写入 handler）
-    // extern void trap_init_hart();
-
-    // trap_init_hart();
 }
 
+/// @brief 启用物理内存保护的 PMP 配置
 void enable_physical_protection() {
     write_pmpaddr0( 0x3fffffffffffffull );
     write_pmpcfg0( 0xf );
 }
 
+/// @brief 初始化机器模式计时器并允许 S 模式访问计数器
 void timer_init() {
     // 使能机器模式下的定时器中断
     write_mie( read_mie() | MIE_STIE );
 
-    // 使能机器模式下的计数器访问
-    // 1L << 63 代表允许在 S 模式下访问机器模式的计数器寄存器
+    // 允许 S 模式访问机器计数器寄存器
     write_menvcfg( read_menvcfg() | ( 1L << 63 ) );
 
-    // 使能计数器寄存器的访问
-    // 这里允许 S 模式下访问 mcounteren 的第 1 位（代表 time 寄存器）
+    // 允许 S 模式读取 time 寄存器
     write_mcounteren( read_mcounteren() | 1L << 1 );
 
-    // FIXME
-    // 设置下一个时钟中断时间（大约 1 秒后，留足启动时间）
+    // 设置初始的下一个时钟中断（相对较远，便于启动完成）
     write_stimecmp( read_time() + 10000000 );
 }
 
