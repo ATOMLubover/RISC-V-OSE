@@ -1,6 +1,8 @@
 #ifndef _DEFS_H_
 #define _DEFS_H_
 
+struct Inode;
+
 typedef unsigned long long u64;
 
 typedef unsigned short u16;
@@ -55,6 +57,8 @@ void panic( char* ) __attribute__( ( noreturn ) );
 addr_t mem_set( addr_t dst, char c, u64 size );
 addr_t mem_move( void* dst, const void* src, u64 n );
 void kmem_init( void );
+extern long long pmem_alloc_cnt;
+void print_kmem( const char* tag );
 addr_t alloc_page();
 void free_page( addr_t pa );
 
@@ -70,6 +74,8 @@ int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 sz );
 int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len );
 int copy_u2k( pgtbl_addr_t upgtbl, addr_t kdst, addr_t usrc, u64 len );
 u64 vm_fault( pgtbl_addr_t pgtbl, u64 va, int read );
+u64 uvm_alloc_range( pgtbl_addr_t pgtbl, u64 oldsz, u64 newsz, int perm );
+int load_segment( pgtbl_addr_t pagetable, u64 va, struct Inode* ip, u64 offset, u64 sz );
 
 // Trap 处理初始化
 void trap_init( void );
@@ -90,6 +96,14 @@ pgtbl_addr_t alloc_proc_pgtbl( struct Process* p );
 void free_proc_pgtbl( pgtbl_addr_t pgtb, u64 size );
 
 int kexec( const char* path, char* const argv[] );
+
+// 块设备与缓存初始化（原先出现隐式声明警告）
+void virtio_disk_init( void );
+void buf_init( void );
+
+// 文件系统初始化
+void fs_init( void );
+void file_init( void );
 
 #define assert(expr) \
     do { \

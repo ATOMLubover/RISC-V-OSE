@@ -27,6 +27,14 @@
 #define VIRTIO_MMIO_INTERRUPT_ACK	0x064
 #define VIRTIO_MMIO_STATUS		0x070
 
+// Virtio 1.0 queue address registers (split addresses)
+#define VIRTIO_MMIO_QUEUE_DESC_LOW   0x080
+#define VIRTIO_MMIO_QUEUE_DESC_HIGH  0x084
+#define VIRTIO_MMIO_QUEUE_AVAIL_LOW  0x090
+#define VIRTIO_MMIO_QUEUE_AVAIL_HIGH 0x094
+#define VIRTIO_MMIO_QUEUE_USED_LOW   0x0A0
+#define VIRTIO_MMIO_QUEUE_USED_HIGH  0x0A4
+
 // 状态寄存器位定义（来源于 qemu 的 virtio_config.h）
 #define VIRTIO_CONFIG_S_ACKNOWLEDGE	1
 #define VIRTIO_CONFIG_S_DRIVER		2
@@ -76,6 +84,8 @@ struct virtq_used {
     u16 idx;
     struct virtq_used_elem ring[NUM];
 };
+
+struct Buf;
 
 void virtio_disk_init( void );
 void virtio_disk_rw( struct Buf* b, int write );

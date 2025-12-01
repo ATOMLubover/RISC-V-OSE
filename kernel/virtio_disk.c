@@ -38,10 +38,16 @@ void virtio_disk_init( void ) {
 
     disk.addr = ( u32* ) VIRTIO0;
 
-    if ( disk.addr[VIRTIO_MMIO_MAGIC_VALUE >> 2] != 0x74726976 ||
-        disk.addr[VIRTIO_MMIO_VERSION >> 2] != 1 ||
-        disk.addr[VIRTIO_MMIO_DEVICE_ID >> 2] != 2 ||
-        disk.addr[VIRTIO_MMIO_VENDOR_ID >> 2] != 0x554d4551 ) {
+    u32 magic = disk.addr[VIRTIO_MMIO_MAGIC_VALUE >> 2];
+    u32 version = disk.addr[VIRTIO_MMIO_VERSION >> 2];
+    u32 device = disk.addr[VIRTIO_MMIO_DEVICE_ID >> 2];
+    u32 vendor = disk.addr[VIRTIO_MMIO_VENDOR_ID >> 2];
+    printf( "[virtio] probe magic=0x%x ver=0x%x did=0x%x vid=0x%x\n",
+        ( unsigned int ) magic,
+        ( unsigned int ) version,
+        ( unsigned int ) device,
+        ( unsigned int ) vendor );
+    if ( magic != 0x74726976 || version != 2 || device != 2 || vendor != 0x554d4551 ) {
         panic( "could not find virtio disk" );
     }
 
@@ -52,6 +58,8 @@ void virtio_disk_init( void ) {
     disk.addr[VIRTIO_MMIO_STATUS >> 2] = status;
 
     // 协商设备特性
+    // 选择 feature word 0
+    disk.addr[VIRTIO_MMIO_DEVICE_FEATURES_SEL >> 2] = 0;
     u64 features = disk.addr[VIRTIO_MMIO_DEVICE_FEATURES >> 2];
     features &= ~( 1 << VIRTIO_BLK_F_RO );
     features &= ~( 1 << VIRTIO_BLK_F_SCSI );
@@ -60,36 +68,79 @@ void virtio_disk_init( void ) {
     features &= ~( 1 << VIRTIO_F_ANY_LAYOUT );
     features &= ~( 1 << VIRTIO_RING_F_EVENT_IDX );
     features &= ~( 1 << VIRTIO_RING_F_INDIRECT_DESC );
+    disk.addr[VIRTIO_MMIO_DRIVER_FEATURES_SEL >> 2] = 0;
     disk.addr[VIRTIO_MMIO_DRIVER_FEATURES >> 2] = features;
 
     status |= VIRTIO_CONFIG_S_FEATURES_OK;
     disk.addr[VIRTIO_MMIO_STATUS >> 2] = status;
+    // 确认设备接受 FEATURES_OK
+    if ( !( disk.addr[VIRTIO_MMIO_STATUS >> 2] & VIRTIO_CONFIG_S_FEATURES_OK ) ) {
+        panic( "virtio FEATURES_OK unset" );
+    }
 
-    status |= VIRTIO_CONFIG_S_DRIVER_OK;
-    disk.addr[VIRTIO_MMIO_STATUS >> 2] = status;
+    // Reset software indices
+    disk.used_idx = 0;
 
-    disk.desc = ( struct virtq_desc* ) alloc_page();
-    disk.avail = ( struct virtq_avail* ) ( ( char* ) disk.desc + NUM * sizeof( struct virtq_desc ) );
-    disk.used = ( struct virtq_used* ) alloc_page();
-
-    if ( !disk.desc || !disk.used )
-        panic( "virtio disk kalloc" );
-
-    mem_set( ( void* ) disk.desc, 0, PAGE_SIZE );
-    mem_set( ( void* ) disk.used, 0, PAGE_SIZE );
-
-    // 设置队列大小
+    // Select queue 0 and set size
+    disk.addr[VIRTIO_MMIO_QUEUE_SEL >> 2] = 0; // queue 0
+    u32 max = disk.addr[VIRTIO_MMIO_QUEUE_NUM_MAX >> 2];
+    if ( max == 0 || max < NUM ) panic( "virtio queue too small" );
     disk.addr[VIRTIO_MMIO_QUEUE_NUM >> 2] = NUM;
 
-    // 写入队列物理地址（PFN）
-    disk.addr[VIRTIO_MMIO_QUEUE_PFN >> 2] = ( ( u64 ) disk.desc ) >> 12;
+    if ( version == 2 ) {
+        // Modern: allocate separate pages and program split addresses
+        disk.desc = ( struct virtq_desc* ) alloc_page();
+        disk.avail = ( struct virtq_avail* ) alloc_page();
+        disk.used = ( struct virtq_used* ) alloc_page();
+        if ( !disk.desc || !disk.avail || !disk.used ) panic( "virtio disk kalloc" );
+        mem_set( ( void* ) disk.desc, 0, PAGE_SIZE );
+        mem_set( ( void* ) disk.avail, 0, PAGE_SIZE );
+        mem_set( ( void* ) disk.used, 0, PAGE_SIZE );
 
-    // 标记队列已就绪
-    disk.addr[VIRTIO_MMIO_QUEUE_READY >> 2] = 0x1;
+        disk.avail->idx = 0;
 
-    // 所有 NUM 个描述符初始均为空闲
-    for ( int i = 0; i < NUM; i++ )
-        disk.free[i] = 1;
+        u64 d = ( u64 ) disk.desc;
+        u64 a = ( u64 ) disk.avail;
+        u64 u = ( u64 ) disk.used;
+        disk.addr[VIRTIO_MMIO_QUEUE_DESC_LOW >> 2] = ( u32 ) d;
+        disk.addr[VIRTIO_MMIO_QUEUE_DESC_HIGH >> 2] = ( u32 ) ( d >> 32 );
+        disk.addr[VIRTIO_MMIO_QUEUE_AVAIL_LOW >> 2] = ( u32 ) a;
+        disk.addr[VIRTIO_MMIO_QUEUE_AVAIL_HIGH >> 2] = ( u32 ) ( a >> 32 );
+        disk.addr[VIRTIO_MMIO_QUEUE_USED_LOW >> 2] = ( u32 ) u;
+        disk.addr[VIRTIO_MMIO_QUEUE_USED_HIGH >> 2] = ( u32 ) ( u >> 32 );
+
+        // Mark queue ready
+        disk.addr[VIRTIO_MMIO_QUEUE_READY >> 2] = 0x1;
+    } else {
+        // Legacy: allocate single page and pack rings; set small alignment to keep in single page
+        addr_t q = alloc_page();
+        if ( !q ) panic( "virtio queue alloc" );
+        mem_set( q, 0, PAGE_SIZE );
+
+        // Layout within the page
+        addr_t base = q;
+        disk.desc = ( struct virtq_desc* ) base;
+        addr_t off = ( addr_t ) ( ( char* ) base + sizeof( struct virtq_desc ) * NUM );
+        disk.avail = ( struct virtq_avail* ) off;
+        // avail size = 2 + 2 + 2*NUM + 2
+        off = ( addr_t ) ( ( char* ) off + ( 2 + 2 + 2 * NUM + 2 ) );
+        // align used ring to 2 bytes
+        if ( ( ( u64 ) off ) & 1 ) off = ( addr_t ) ( ( ( u64 ) off ) + 1 );
+        disk.used = ( struct virtq_used* ) off;
+        disk.avail->idx = 0;
+
+        // Set alignment to 2 so used ring alignment matches our layout
+        disk.addr[VIRTIO_MMIO_QUEUE_ALIGN >> 2] = 2;
+        // Provide PFN (physical frame number)
+        disk.addr[VIRTIO_MMIO_QUEUE_PFN >> 2] = ( ( u64 ) base ) >> 12;
+    }
+
+    // All descriptors start free
+    for ( int i = 0; i < NUM; i++ ) disk.free[i] = 1;
+
+    // 完成初始化
+    status |= VIRTIO_CONFIG_S_DRIVER_OK;
+    disk.addr[VIRTIO_MMIO_STATUS >> 2] = status;
 }
 
 // 查找一个空闲描述符，标记为已占用并返回索引
@@ -146,6 +197,7 @@ static int alloc3_desc( int* idx ) {
 /// @param b 目标缓冲区
 /// @param write 非零表示写操作，0 表示读操作
 void virtio_disk_rw( struct Buf* b, int write ) {
+    printf( "[virtio] rw begin block=%d write=%d\n", ( int ) b->blockno, write );
     u64 sector = b->blockno * ( BSIZE / 512 );
 
     int idx[3];
@@ -159,12 +211,15 @@ void virtio_disk_rw( struct Buf* b, int write ) {
     // 格式化三个描述符：命令头、数据缓冲、状态字。
     // qemu 的 virtio-blk 驱动会读取这些描述符。
 
+    printf( "[virtio] desc idx=%d,%d,%d\n", idx[0], idx[1], idx[2] );
+
     struct virtio_blk_req* buf0 = &disk.ops[idx[0]];
 
     if ( write )
         buf0->type = VIRTIO_BLK_T_OUT; // write the disk
     else
         buf0->type = VIRTIO_BLK_T_IN; // read the disk
+
     buf0->reserved = 0;
     buf0->sector = sector;
 
@@ -182,7 +237,8 @@ void virtio_disk_rw( struct Buf* b, int write ) {
     disk.desc[idx[1]].flags |= VRING_DESC_F_NEXT;
     disk.desc[idx[1]].next = idx[2];
 
-    disk.info[idx[0]].status = 0;
+    // 设备会将 status 写为 0 表示成功；初始化为 0xff
+    disk.info[idx[0]].status = 0xff;
     disk.desc[idx[2]].addr = ( u64 ) &disk.info[idx[0]].status;
     disk.desc[idx[2]].len = 1;
     disk.desc[idx[2]].flags = VRING_DESC_F_WRITE; // device writes the status
@@ -195,32 +251,29 @@ void virtio_disk_rw( struct Buf* b, int write ) {
     // 告知设备我们描述符链的起始索引。
     disk.avail->ring[disk.avail->idx % NUM] = idx[0];
 
-    __sync_synchronize();
-
     // tell the device another avail ring entry is available.
     disk.avail->idx += 1;
-
-    __sync_synchronize();
 
     disk.addr[VIRTIO_MMIO_QUEUE_NOTIFY >> 2] = 0; // value is queue number
 
     // 等待请求完成（在单线程下采用轮询简化处理）。
     // 在完整操作系统中应当 sleep 等待中断唤醒，这里简化为轮询以便实验。
+    printf( "[virtio] rw wait block=%d write=%d\n", ( int ) b->blockno, write );
+
     while ( b->disk == 1 ) {
         // 检查设备中断或 used 环的更新
         virtio_disk_intr();
     }
+
+    printf( "[virtio] rw done block=%d write=%d\n", ( int ) b->blockno, write );
 }
 /// @brief 处理 virtio 磁盘中断/完成事件（解析 used 环）
 void virtio_disk_intr( void ) {
     // 告知设备我们已接收中断（清中断位）
     disk.addr[VIRTIO_MMIO_INTERRUPT_ACK >> 2] = disk.addr[VIRTIO_MMIO_INTERRUPT_STATUS >> 2] & 0x3;
 
-    __sync_synchronize();
-
     // 当设备在 used 环中添加条目时，会增加 used->idx
     while ( disk.used_idx != disk.used->idx ) {
-        __sync_synchronize();
         int id = disk.used->ring[disk.used_idx % NUM].id;
 
         if ( disk.info[id].status != 0 )
@@ -230,6 +283,7 @@ void virtio_disk_intr( void ) {
         b->disk = 0; // 设备已处理完该缓冲区
 
         disk.used_idx += 1;
+
         free_chain( id );
     }
 }

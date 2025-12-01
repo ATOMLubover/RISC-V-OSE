@@ -3,6 +3,8 @@
 #include "bio.h"
 #include "defs.h"
 
+void itrunc( struct Inode* ip );
+
 // 理论上每个磁盘设备都有一个超级块，但本内核仅使用单一设备
 struct SuperBlock sb;
 
@@ -29,7 +31,7 @@ static void zero_block( int dev, int bno ) {
 }
 
 /// @brief 分配一个已清零的磁盘数据块并返回块号
-static addr_t alloc_block( u64 dev ) {
+static u64 alloc_block( u64 dev ) {
     int b, bi, m;
     struct Buf* bp;
 
@@ -190,7 +192,7 @@ void iunlock( struct Inode* ip ) {
 void inode_put( struct Inode* ip ) {
     if ( ip->ref == 1 && ip->valid && ip->n_link == 0 ) {
         // inode has no links and no other references: truncate and free.
-        // itrunc(ip); // TODO: implement itrunc
+        itrunc( ip );
         ip->type = 0;
         inode_update( ip );
         ip->valid = 0;
@@ -236,6 +238,11 @@ static u64 bmap( struct Inode* ip, u64 bn ) {
 /// @param off 偏移量
 /// @param n 读取字节数
 int read_inode( struct Inode* ip, int user_dst, u64 dst, u64 off, u64 n ) {
+    // 仅对根 inode 或 size 很小的读取打印调试信息，避免噪声过多
+    if ( ip && ip->inum == ROOTINO ) {
+        printf( "[fs] read_inode inum=%d off=%d n=%d size=%d\n",
+            ( int ) ip->inum, ( int ) off, ( int ) n, ( int ) ip->size );
+    }
     u64 tot, m;
     struct Buf* bp;
 
@@ -290,9 +297,30 @@ int write_inode( struct Inode* ip, int user_src, u64 src, u64 off, u64 n ) {
 
 // 目录相关操作
 
-/// @brief 比较两个目录名（占位，待实现）
+/// @brief 比较字符串（最多 n 个字符）
+static int strncmp( const char* p, const char* q, u64 n ) {
+    while ( n > 0 && *p && *p == *q )
+        n--, p++, q++;
+    if ( n == 0 )
+        return 0;
+    return ( unsigned char ) *p - ( unsigned char ) *q;
+}
+
+/// @brief 复制字符串（最多 n 个字符，不足补零）
+static char* strncpy( char* s, const char* t, int n ) {
+    char* os;
+
+    os = s;
+    while ( n-- > 0 && ( *s++ = *t++ ) != 0 )
+        ;
+    while ( n-- > 0 )
+        *s++ = 0;
+    return os;
+}
+
+/// @brief 比较两个目录名
 int namecmp( const char* s, const char* t ) {
-    return 0; // TODO: 实现字符串比较
+    return strncmp( s, t, DIRSIZ );
 }
 
 /// @brief 在目录 `dp` 中查找名字为 `name` 的目录项，找到时返回对应 inode
@@ -304,25 +332,16 @@ struct Inode* dirlookup( struct Inode* dp, char* name, u64* poff ) {
     if ( dp->type != T_DIR )
         panic( "dirlookup not DIR" );
 
+    printf( "[fs] dirlookup start name='%s' dp.inum=%d size=%d\n",
+        name, ( int ) dp->inum, ( int ) dp->size );
     for ( off = 0; off < dp->size; off += sizeof( de ) ) {
         if ( read_inode( dp, 0, ( u64 ) &de, off, sizeof( de ) ) != sizeof( de ) )
             panic( "dirlookup read" );
         if ( de.inum == 0 )
             continue;
-        // TODO: check name match
-        // For now, just return first entry if name is null (root)
-        // But we need string compare.
-        // Let's assume we have strcmp or similar.
-        // I'll implement a simple loop here.
-        int match = 1;
-        for ( int i = 0; i < DIRSIZ; i++ ) {
-            if ( name[i] != de.name[i] ) {
-                match = 0;
-                break;
-            }
-            if ( name[i] == 0 ) break;
-        }
-        if ( match ) {
+        printf( "[fs] dirlookup at off=%d found inum=%d name='%s'\n",
+            ( int ) off, ( int ) de.inum, de.name );
+        if ( namecmp( name, de.name ) == 0 ) {
             // entry matches path element
             if ( poff )
                 *poff = off;
@@ -332,6 +351,63 @@ struct Inode* dirlookup( struct Inode* dp, char* name, u64* poff ) {
     }
 
     return 0;
+}
+
+/// @brief 将一个新的目录项（name, inum）写入目录 dp
+int dirlink( struct Inode* dp, char* name, u32 inum ) {
+    int off;
+    struct DirEntry de;
+    struct Inode* ip;
+
+    // Check that name is not present.
+    if ( ( ip = dirlookup( dp, name, 0 ) ) != 0 ) {
+        inode_put( ip );
+        return -1;
+    }
+
+    // Look for an empty dirent.
+    for ( off = 0; off < dp->size; off += sizeof( de ) ) {
+        if ( read_inode( dp, 0, ( u64 ) &de, off, sizeof( de ) ) != sizeof( de ) )
+            panic( "dirlink read" );
+        if ( de.inum == 0 )
+            break;
+    }
+
+    strncpy( de.name, name, DIRSIZ );
+    de.inum = inum;
+    if ( write_inode( dp, 0, ( u64 ) &de, off, sizeof( de ) ) != sizeof( de ) )
+        panic( "dirlink" );
+
+    return 0;
+}
+
+/// @brief 截断 inode（释放其所有数据块）
+void itrunc( struct Inode* ip ) {
+    int i, j;
+    struct Buf* bp;
+    u64* a;
+
+    for ( i = 0; i < NDIRECT; i++ ) {
+        if ( ip->addrs[i] ) {
+            free_block( ip->device, ip->addrs[i] );
+            ip->addrs[i] = 0;
+        }
+    }
+
+    if ( ip->addrs[NDIRECT] ) {
+        bp = buf_read( ip->device, ip->addrs[NDIRECT] );
+        a = ( u64* ) bp->data;
+        for ( j = 0; j < NINDIRECT; j++ ) {
+            if ( a[j] )
+                free_block( ip->device, a[j] );
+        }
+        buf_release( bp );
+        free_block( ip->device, ip->addrs[NDIRECT] );
+        ip->addrs[NDIRECT] = 0;
+    }
+
+    ip->size = 0;
+    inode_update( ip );
 }
 
 // 路径处理函数
@@ -371,7 +447,10 @@ static struct Inode* namex( char* path, int nameiparent, char* name ) {
     else
         ip = inode_get( ROOTDEV, ROOTINO ); // Treat relative as absolute for now
 
+    printf( "[fs] namex start path='%s' parent=%d\n", path, nameiparent );
     while ( ( path = skipelem( path, name ) ) != 0 ) {
+        printf( "[fs] namex element='%s' remaining='%s' ip.inum=%d\n",
+            name, path, ( int ) ip->inum );
         inode_lock( ip );
         if ( ip->type != T_DIR ) {
             iunlock( ip );
@@ -384,6 +463,7 @@ static struct Inode* namex( char* path, int nameiparent, char* name ) {
             return ip;
         }
         if ( ( next = dirlookup( ip, name, 0 ) ) == 0 ) {
+            printf( "[fs] namex dirlookup miss name='%s'\n", name );
             iunlock( ip );
             inode_put( ip );
             return 0;
@@ -396,6 +476,7 @@ static struct Inode* namex( char* path, int nameiparent, char* name ) {
         inode_put( ip );
         return 0;
     }
+    printf( "[fs] namex final inum=%d\n", ( int ) ip->inum );
     return ip;
 }
 
@@ -403,4 +484,29 @@ static struct Inode* namex( char* path, int nameiparent, char* name ) {
 struct Inode* namei( char* path ) {
     char name[DIRSIZ];
     return namex( path, 0, name );
+}
+
+/// @brief 查找父目录 inode，并将最后一个路径段复制到 name
+struct Inode* nameiparent( char* path, char* name ) {
+    return namex( path, 1, name );
+}
+
+/// @brief 文件系统全局初始化：读取超级块并初始化 inode 与文件表
+void fs_init() {
+    printf( "[boot] fs_init begin\n" );
+    // 读取超级块到内存
+    read_superblock( ROOTDEV, &sb );
+
+    printf( "[boot] fs read superblock from dev=%d\n", ROOTDEV );
+
+    // 初始化 inode 缓存（当前为空实现，保留调用点）
+    inode_init();
+
+    printf( "[boot] fs inode cache initialized\n" );
+
+    // 初始化文件表
+    file_init();
+
+    printf( "[boot] fs superblock magic=0x%x size=%d ninode=%d datablocks=%d\n",
+        ( unsigned ) sb.magic, ( int ) sb.size, ( int ) sb.n_inode, ( int ) sb.n_blocks );
 }

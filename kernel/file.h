@@ -43,7 +43,9 @@ void inode_put( struct Inode* ip );
 int read_inode( struct Inode* ip, int user_dst, u64 dst, u64 off, u64 n );
 int write_inode( struct Inode* ip, int user_src, u64 src, u64 off, u64 n );
 struct Inode* namei( char* path );
+struct Inode* nameiparent( char* path, char* name );
 struct Inode* dirlookup( struct Inode* dp, char* name, u64* poff );
+int dirlink( struct Inode* dp, char* name, u32 inum );
 void read_superblock( int dev, struct SuperBlock* sb );
 
 // file table 相关接口

@@ -10,21 +10,18 @@ static char HEX_DIGITS[] = "0123456789ABCDEF";
 /// @param num 待输出的整数
 /// @param base 该整数的输出进制（与内存中存储的进制无关）
 /// @param is_signed 该整数是否为有符号数，如果 num 为复数则该参数无效
-static void print_number( long long num, int base, int is_signed )
-{
-    if ( base < 2 || base > 16 )
-    {
+static void print_number( long long num, int base, int is_signed ) {
+    if ( base < 2 || base > 16 ) {
         // 不是我支持的进制，直接返回
         return;
     }
 
-    char buf[ 32 ];
+    char buf[32];
     int idx = 0;
 
     unsigned long long n = num;
 
-    if ( is_signed && ( is_signed = ( num < 0 ) ) )
-    {
+    if ( is_signed && ( is_signed = ( num < 0 ) ) ) {
         // 如果是有符号数且为负数，则额外取其绝对值
         // 方便统一进行求模运算
         n = -num;
@@ -32,27 +29,24 @@ static void print_number( long long num, int base, int is_signed )
 
     // 逐轮取模并转换为对应的字符，buf 中存储顺序相当于小端序
     // 简单的计算，为了防止 4KB 栈溢出，采用迭代
-    do
-    {
-        buf[ idx++ ] = HEX_DIGITS[ n % base ];
+    do {
+        buf[idx++] = HEX_DIGITS[n % base];
     } while ( ( n /= base ) != 0 );
 
-    if ( is_signed )
-    {
+    if ( is_signed ) {
         // 如果是有符号数且为负数，则在前面添加负号
-        buf[ idx++ ] = '-';
+        buf[idx++] = '-';
     }
 
     // 从内存高位向低位输出字符
     while ( --idx >= 0 )
-        console_putc( buf[ idx ] );
+        console_putc( buf[idx] );
 }
 
-/// @brief 单线程的格式化输出函数，支持 %d, %x, %c, %s 和 %%
+/// @brief 单线程的格式化输出函数，支持 %d, %x, %p, %c, %s 和 %%
 /// @param fmt 待输出的格式化字符串
 /// @param args... 具体的参数
-void printf( const char* fmt, ... )
-{
+void printf( const char* fmt, ... ) {
     va_list args;
 
     va_start( args, fmt );
@@ -60,10 +54,8 @@ void printf( const char* fmt, ... )
     // 暂时不支持 %ll 等多位控制符
     int cx;
 
-    for ( int i = 0; ( cx = fmt[ i ] & 0xFF ) != 0; i++ )
-    {
-        if ( cx != '%' )
-        {
+    for ( int i = 0; ( cx = fmt[i] & 0xFF ) != 0; i++ ) {
+        if ( cx != '%' ) {
             console_putc( cx );
             continue;
         }
@@ -71,19 +63,38 @@ void printf( const char* fmt, ... )
         // 处理 %d 控制符，额外先跳过 '%' 字符
         i++;
 
-        cx = fmt[ i ] & 0xFF;
+        cx = fmt[i] & 0xFF;
 
-        switch ( cx )
-        {
+        switch ( cx ) {
             case 'd':
-                // 有符号十进制整数
-                print_number( va_arg( args, int ), 10, 1 );
+            {
+                // 有符号十进制整数（按 long long 读取，兼容 64 位）
+                long long v = va_arg( args, long long );
+                print_number( v, 10, 1 );
                 break;
+            }
 
             case 'x':
-                // 无符号十六进制整数
-                print_number( va_arg( args, unsigned int ), 16, 0 );
+            {
+                // 无符号十六进制整数（按 unsigned long long 读取，兼容 64 位）
+                unsigned long long v = va_arg( args, unsigned long long );
+                print_number( ( long long ) v, 16, 0 );
                 break;
+            }
+
+            case 'p':
+            {
+                // 指针，统一按 0xXXXXXXXXXXXXXXX 十六进制输出
+                unsigned long long v = ( unsigned long long ) va_arg( args, void* );
+                console_putc( '0' );
+                console_putc( 'x' );
+                // 固定输出 16 位十六进制，补零
+                for ( int i = ( int ) ( sizeof( unsigned long long ) * 2 ) - 1; i >= 0; i-- ) {
+                    int nibble = ( v >> ( 4 * i ) ) & 0xF;
+                    console_putc( HEX_DIGITS[nibble] );
+                }
+                break;
+            }
 
             case 'c':
                 // 字符
@@ -116,8 +127,7 @@ void printf( const char* fmt, ... )
 }
 
 void
-panic( char* s )
-{
+panic( char* s ) {
     printf( "panic: " );
     printf( "%s\n", s );
 

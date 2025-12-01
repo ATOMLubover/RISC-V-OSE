@@ -1,5 +1,5 @@
 #include "user/usrsyscall.h"
-#include "kernel/defs.h"
+#include "reports/kernel/defs.h"
 
 void print_int( int n ) {
     char buf[20];

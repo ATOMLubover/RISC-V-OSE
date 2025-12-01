@@ -30,21 +30,20 @@ KERNEL_SRCS = \
 	kernel/proc.c \
 	kernel/syscall.c \
 	kernel/kexec.c \
-	kernel/userprog.c \
 	kernel/bio.c \
 	kernel/fs.c \
 	kernel/file.c \
 	kernel/virtio_disk.c \
 	kernel/sysfile.c
 
-# 用户程序源文件
-USER_SRCS = main.c user/usrsyscall.c
+# 用户程序对象文件（独立 ELF，不再嵌入内核）
+INIT_OBJS = user/_start.o user/init.o user/usrsyscall.o
 
 # 目标文件
 OBJS = $(patsubst %.S,%.o,$(patsubst %.c,%.o,$(KERNEL_SRCS)))
 
 # 默认目标
-all: kernel.bin user_main.bin
+all: kernel.bin init.elf
 
 # 编译规则
 %.o: %.S
@@ -53,24 +52,18 @@ all: kernel.bin user_main.bin
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# 用户程序编译
 user/%.o: user/%.c
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-main.o: main.c
+user/%.o: user/%.S
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-user_main.elf: main.o user/usrsyscall.o
-	$(LD) -Ttext=0 -o $@ $^
-
-user_main.bin: user_main.elf
-	$(OBJCOPY) -O binary $< $@
-
-kernel/userprog_data.h: user_main.bin
-	./scripts/bin2c.sh $< $@ user_main_bin
+init.elf: $(INIT_OBJS)
+	# Link user init ELF; use custom _start that initializes gp
+	$(LD) -Ttext=0 -e _start -o $@ $^
 
 # 默认目标
-all: kernel.bin kernel/userprog_data.h
+all: kernel.bin init.elf
 
 # 链接内核
 kernel.elf: $(OBJS) kernel.ld
@@ -82,19 +75,25 @@ kernel.bin: kernel.elf
 
 # 清理
 clean:
-	rm -f kernel.elf kernel.bin $(OBJS) user_main.elf user_main.bin main.o user/usrsyscall.o
+	rm -f kernel.elf kernel.bin $(OBJS) init.elf user/_start.o user/init.o user/usrsyscall.o fs.img mkfs
 
 # 运行QEMU
 run: kernel.bin fs.img
-	qemu-system-riscv64 -machine virt -bios none 
-		-kernel kernel.bin 
-		-m 256M 
-		-nographic 
-		-drive file=fs.img,if=none,format=raw,id=x0 
+	qemu-system-riscv64 -machine virt -bios none \
+		-kernel kernel.bin \
+		-m 256M \
+		-nographic \
+		-global virtio-mmio.force-legacy=false \
+		-drive file=fs.img,if=none,format=raw,id=x0 \
 		-device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 
-mkfs: mkfs.c kernel/fs.h
-	gcc -Werror -Wall -Ikernel -o mkfs mkfs.c
+mkfs: mkfs.c
+	gcc -Werror -Wall -o mkfs mkfs.c
 
-fs.img: mkfs
-	./mkfs fs.img
+fs.img: mkfs init.elf
+	./mkfs fs.img init.elf
+
+.PHONY: fs
+fs:
+	$(MAKE) clean && $(MAKE) kernel.bin init.elf fs.img && $(MAKE) run
+

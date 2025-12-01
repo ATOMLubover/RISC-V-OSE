@@ -5,13 +5,60 @@
 #include <fcntl.h>
 #include <assert.h>
 
-#define u64 unsigned long long
-#define u32 unsigned int
-#define u16 unsigned short
-#define u8 unsigned char
-#define addr_t u64
+// 宿主机工具：类型定义（不依赖内核头文件）
+typedef unsigned long long u64;
+typedef unsigned int u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
 
-#include "kernel/fs.h"
+// 文件系统常量定义（从 kernel/fs.h 复制）
+#define ROOTINO 1
+#define BSIZE 4096
+#define FSSIZE 1000
+#define FSMAGIC 0x10203040
+
+#define NDIRECT 12
+#define NINDIRECT (BSIZE / sizeof(u64))
+#define MAXFILE (NDIRECT + NINDIRECT)
+
+// 超级块结构
+struct SuperBlock {
+    u64 magic;
+    u64 size;
+    u64 n_blocks;
+    u64 n_inode;
+    u64 n_log;
+    u64 log_start;
+    u64 inode_start;
+    u64 bitmap_start;
+};
+
+// 磁盘 inode 结构（128 字节对齐）
+struct DiskInode {
+    u16 type;
+    u16 major;
+    u16 minor;
+    u16 n_link;
+    u64 size;
+    u64 addrs[NDIRECT + 1];
+    u64 pad;  // 填充到 128 字节
+};
+
+// 目录项结构
+#define DIRSIZ 14
+struct DirEntry {
+    u16 inum;
+    char name[DIRSIZ];
+};
+
+// 辅助宏
+#define IPB (BSIZE / sizeof(struct DiskInode))
+#define IBLOCK(i, sb) ((i) / IPB + sb.inode_start)
+
+// 文件类型
+#define T_DIR 1
+#define T_FILE 2
+#define T_DEVICE 3
 
 #define NINODES 200
 
@@ -29,10 +76,16 @@ struct SuperBlock sb;
 char zeroes[BSIZE];
 u32 freeinode = 1;
 u32 freeblock;
+// 简单内存位图缓存（适用于小镜像）
+unsigned char* bitmap;
 
 void wsect( u32, void* );
 void winode( u32, struct DiskInode* );
 u32 alloc_inode( u16 type );
+u32 alloc_block();
+void write_bitmap();
+void add_dirent( u32 dir_inum, u32 inum, const char* name );
+void write_file( u32 inum, int hostfd, u64 size );
 
 // Convert to intel byte order
 u16 xshort( u16 x ) {
@@ -69,9 +122,8 @@ u64 xlong( u64 x ) {
 
 /// @brief mkfs 主程序：创建一个简单的文件系统镜像 fs.img
 int main( int argc, char* argv[] ) {
-    int i, cc, fd;
-    u32 rootino, inum, off;
-    struct DirEntry de;
+    int i;
+    u32 rootino;
     char buf[BSIZE];
     struct DiskInode din;
 
@@ -93,19 +145,23 @@ int main( int argc, char* argv[] ) {
     nmeta = 2 + nlog + ninodeblocks + nbitmap;
     nblocks = FSSIZE - nmeta;
 
-    sb.magic = xint( FSMAGIC );
-    sb.size = xint( FSSIZE );
-    sb.n_blocks = xint( nblocks );
-    sb.n_inode = xint( NINODES );
-    sb.n_log = xint( nlog );
-    sb.log_start = xint( 2 );
-    sb.inode_start = xint( 2 + nlog );
-    sb.bitmap_start = xint( 2 + nlog + ninodeblocks );
+    sb.magic = xlong( FSMAGIC );
+    sb.size = xlong( FSSIZE );
+    sb.n_blocks = xlong( nblocks );
+    sb.n_inode = xlong( NINODES );
+    sb.n_log = xlong( nlog );
+    sb.log_start = xlong( 2 );
+    sb.inode_start = xlong( 2 + nlog );
+    sb.bitmap_start = xlong( 2 + nlog + ninodeblocks );
 
     printf( "nmeta %d (boot, super, log blocks %u inode blocks %u, bitmap blocks %u) blocks %d total %d\n",
         nmeta, nlog, ninodeblocks, nbitmap, nblocks, FSSIZE );
 
     freeblock = nmeta;     // 第一个可以分配的数据块号
+
+    // 分配位图缓存
+    bitmap = ( unsigned char* ) calloc( nbitmap * BSIZE, 1 );
+    if ( !bitmap ) { perror( "calloc bitmap" ); exit( 1 ); }
 
     for ( i = 0; i < FSSIZE; i++ )
         wsect( i, zeroes );
@@ -117,18 +173,49 @@ int main( int argc, char* argv[] ) {
     rootino = alloc_inode( T_DIR );
     assert( rootino == ROOTINO );
 
-    struct DirEntry root_de;
-    root_de.inum = xshort( rootino );
-    strcpy( root_de.name, "." );
-    // append to root dir... simplified
-
-    // 创建一个空的根目录 inode，并为其分配一个数据块
-    zero_block( &din, sizeof( din ) );
+    // 创建根目录，分配一个数据块并写入 . 和 ..
+    memset( &din, 0, sizeof( din ) );
     din.type = xshort( T_DIR );
-    din.n_link = xshort( 1 );
-    din.size = xlong( 0 ); // 空目录
-    din.addrs[0] = xlong( freeblock++ ); // 为根目录分配一个数据块
+    din.n_link = xshort( 2 );
+    din.size = xlong( 0 );
+    u32 rootblk = alloc_block();
+    din.addrs[0] = xlong( rootblk );
     winode( ROOTINO, &din );
+
+    // 写 . 和 .. 两个目录项
+    struct DirEntry de;
+    char dbuf[BSIZE];
+    memset( dbuf, 0, sizeof( dbuf ) );
+    de.inum = xshort( ROOTINO ); strncpy( de.name, ".", DIRSIZ );
+    memmove( dbuf + 0 * sizeof( de ), &de, sizeof( de ) );
+    de.inum = xshort( ROOTINO ); strncpy( de.name, "..", DIRSIZ );
+    memmove( dbuf + 1 * sizeof( de ), &de, sizeof( de ) );
+    wsect( rootblk, dbuf );
+    din.size = xlong( 2 * sizeof( de ) );
+    winode( ROOTINO, &din );
+
+    // 如果提供了额外文件参数，将它们打包到根目录
+    for ( int ai = 2; ai < argc; ai++ ) {
+        const char* hostpath = argv[ai];
+        int hfd = open( hostpath, O_RDONLY );
+        if ( hfd < 0 ) { perror( hostpath ); exit( 1 ); }
+        // 获取文件大小
+        off_t sz = lseek( hfd, 0, SEEK_END );
+        lseek( hfd, 0, SEEK_SET );
+        if ( sz < 0 ) { perror( "lseek" ); exit( 1 ); }
+
+        u32 inum = alloc_inode( T_FILE );
+        write_file( inum, hfd, ( u64 ) sz );
+
+        // 取基名作为目标文件名，截断到 DIRSIZ
+        const char* base = strrchr( hostpath, '/' );
+        base = base ? base + 1 : hostpath;
+        add_dirent( ROOTINO, inum, base );
+        close( hfd );
+    }
+
+    // 写出位图到磁盘
+    write_bitmap();
 
     exit( 0 );
 }
@@ -177,10 +264,97 @@ u32 alloc_inode( u16 type ) {
     u32 inum = freeinode++;
     struct DiskInode din;
 
-        memset( &din, 0, sizeof( din ) );
+    memset( &din, 0, sizeof( din ) );
     din.type = xshort( type );
     din.n_link = xshort( 1 );
     din.size = xlong( 0 );
     winode( inum, &din );
     return inum;
+}
+
+/// @brief 设置位图中某个块为已分配
+static void balloc_mark( u32 bno ) {
+    u32 bi = bno;
+    u32 byte = bi / 8;
+    u32 bit = bi % 8;
+    bitmap[byte] |= ( 1 << bit );
+}
+
+/// @brief 分配一个数据块：设置位图并返回块号
+u32 alloc_block() {
+    if ( freeblock >= FSSIZE ) { fprintf( stderr, "out of blocks\n" ); exit( 1 ); }
+    u32 b = freeblock++;
+    balloc_mark( b );
+    char z[BSIZE]; memset( z, 0, sizeof( z ) );
+    wsect( b, z );
+    return b;
+}
+
+/// @brief 将内存中的位图写到磁盘
+void write_bitmap() {
+    for ( int i = 0; i < nbitmap; i++ ) {
+        wsect( ( u32 ) ( ( u64 ) sb.bitmap_start + i ), bitmap + i * BSIZE );
+    }
+}
+
+/// @brief 追加目录项到指定目录（仅支持根目录简单场景）
+void add_dirent( u32 dir_inum, u32 inum, const char* name ) {
+    char dbuf[BSIZE];
+    struct DiskInode din;
+    // 读目录 inode
+    char ibuf[BSIZE];
+    u32 bn = IBLOCK( dir_inum, sb );
+    if ( lseek( fsfd, bn * BSIZE, 0 ) != bn * BSIZE || read( fsfd, ibuf, BSIZE ) != BSIZE ) { perror( "dir winode read" ); exit( 1 ); }
+    struct DiskInode* dip = ( ( struct DiskInode* ) ibuf ) + ( dir_inum % IPB );
+    din = *dip;
+
+    u32 dblk = din.addrs[0];
+    if ( lseek( fsfd, dblk * BSIZE, 0 ) != dblk * BSIZE || read( fsfd, dbuf, BSIZE ) != BSIZE ) { perror( "dir data read" ); exit( 1 ); }
+
+    struct DirEntry de;
+    de.inum = xshort( inum );
+    char nm[DIRSIZ]; memset( nm, 0, sizeof( nm ) );
+    strncpy( nm, name, DIRSIZ );
+    memmove( de.name, nm, DIRSIZ );
+
+    // 追加到当前 size 偏移
+    u64 off = din.size;
+    if ( off + sizeof( de ) > BSIZE ) { fprintf( stderr, "dir overflow\n" ); exit( 1 ); }
+    memmove( dbuf + off, &de, sizeof( de ) );
+    wsect( dblk, dbuf );
+
+    din.size = xlong( ( u64 ) ( off + sizeof( de ) ) );
+    winode( dir_inum, &din );
+}
+
+/// @brief 将宿主文件内容写入到指定 inum 的数据块中（仅直接块，足够小）
+void write_file( u32 inum, int hostfd, u64 size ) {
+    struct DiskInode din;
+    // 读取 inode 块
+    char ibuf[BSIZE];
+    u32 bn = IBLOCK( inum, sb );
+    if ( lseek( fsfd, bn * BSIZE, 0 ) != bn * BSIZE || read( fsfd, ibuf, BSIZE ) != BSIZE ) { perror( "inode read" ); exit( 1 ); }
+    struct DiskInode* dip = ( ( struct DiskInode* ) ibuf ) + ( inum % IPB );
+    din = *dip;
+
+    u64 remaining = size;
+    u64 off = 0;
+    char fbuf[BSIZE];
+    int blk_idx = 0;
+    while ( remaining > 0 && blk_idx < NDIRECT ) {
+        u32 b = alloc_block();
+        din.addrs[blk_idx] = xlong( b );
+        int n = remaining > BSIZE ? BSIZE : ( int ) remaining;
+        int r = read( hostfd, fbuf, n );
+        if ( r != n ) { perror( "host read" ); exit( 1 ); }
+        // 填充不足部分为 0
+        if ( n < BSIZE ) memset( fbuf + n, 0, BSIZE - n );
+        wsect( b, fbuf );
+        remaining -= n;
+        off += n;
+        blk_idx++;
+    }
+
+    din.size = xlong( size );
+    winode( inum, &din );
 }

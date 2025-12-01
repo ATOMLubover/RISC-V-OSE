@@ -19,25 +19,40 @@ void cleanup_bss() {
 void call_main() {
     // 初始化 UART
     uart_init();
+    printf( "[boot] uart initialized\n" );
 
     // 初始化内存分配器
     kmem_init();
+    printf( "[boot] kmem initialized\n" );
 
     // 初始化内核页表
     kvm_init();
+    printf( "[boot] kvm initialized\n" );
 
     // 初始化 trap（中断/异常）处理
     trap_init();
+    printf( "[boot] trap initialized\n" );
 
     // 初始化进程子系统
     process_init();
+    printf( "[boot] process table initialized\n" );
 
     // 初始化 virtio 磁盘、块缓存、inode 与文件表
     virtio_disk_init();
+
     buf_init();
+
+    printf( "[boot] virtio+buf initialized\n" );
+
+    // 初始化文件系统（读取超级块等）
+    fs_init();
+
+    printf( "[boot] fs initialized\n" );
 
     // 初始化用户进程和启动调度
     user_init();
+
+    printf( "[boot] user_init finished\n" );
 
     // 进入调度循环（正常不应返回）
     scheduler();
@@ -95,20 +110,26 @@ void timer_init() {
 void start() {
     // 清零 .bss 段
     cleanup_bss();
+    printf( "[boot] bss cleaned\n" );
 
     // 初始化委托中断和异常
     intr_init();
+    printf( "[boot] intr delegated\n" );
 
     // 禁止页表转换
     write_satp( 0 );
+    printf( "[boot] satp cleared\n" );
 
     // 应用物理内存保护
     enable_physical_protection();
+    printf( "[boot] PMP enabled\n" );
 
     // 初始化定时器
     timer_init();
+    printf( "[boot] timer initialized\n" );
 
     perm_init();
+    printf( "[boot] perm initialized mret->S\n" );
 
     // 这里应该会以 S 模式（MPP设定）进入 call_main 函数
     asm volatile( "mret" );

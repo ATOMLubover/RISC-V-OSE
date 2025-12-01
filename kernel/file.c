@@ -55,20 +55,8 @@ void close_file( struct File* f ) {
     }
 }
 
-/// @brief 获取文件元信息并复制到用户空间（暂留占位）
-int filestat( struct File* f, u64 addr ) {
-    // struct stat st;
-
-    if ( f->type == FILE_INODE ) {
-        inode_lock( f->ip );
-        // stati(f->ip, &st);
-        iunlock( f->ip );
-        // if(copyout(myproc()->pagetable, addr, (char *)&st, sizeof(st)) < 0)
-        //   return -1;
-        return 0;
-    }
-    return -1;
-}
+// 预留的 fstat 接口占位，当前未实现
+// int file_stat(struct File* f, addr_t addr) { return -1; }
 
 /// @brief 从打开的文件中读取数据
 /// @param f 文件对象
@@ -82,7 +70,7 @@ int read_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
 
     if ( f->type == FILE_INODE ) {
         inode_lock( f->ip );
-        if ( ( r = read_inode( f->ip, 1, addr, f->off, len ) ) > 0 )
+        if ( ( r = read_inode( f->ip, 0, ( u64 ) addr, f->off, len ) ) > 0 )
             f->off += r;
         iunlock( f->ip );
     }
@@ -102,7 +90,7 @@ int write_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
     if ( f->type == FILE_INODE ) {
         // begin_op();
         inode_lock( f->ip );
-        if ( ( r = write_inode( f->ip, 1, addr, f->off, len ) ) > 0 )
+        if ( ( r = write_inode( f->ip, 0, ( u64 ) addr, f->off, len ) ) > 0 )
             f->off += r;
         iunlock( f->ip );
         // end_op();

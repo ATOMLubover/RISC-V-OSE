@@ -31,7 +31,7 @@ struct SuperBlock {
 #define NINDIRECT (BSIZE / sizeof(u64))
 #define MAXFILE (NDIRECT + NINDIRECT)
 
-// 磁盘上的 inode 结构（以磁盘字节序保存）
+// 磁盘上的 inode 结构（以磁盘字节序保存，128 字节对齐）
 struct DiskInode {
     u16 type;           // 文件类型
     u16 major;          // 设备主号（仅 T_DEVICE 有意义）
@@ -39,6 +39,7 @@ struct DiskInode {
     u16 n_link;         // 链接数量
     u64 size;           // 文件字节数
     u64 addrs[NDIRECT + 1];   // 数据块地址（直接 + 间接）
+    u64 pad;            // 填充到 128 字节
 };
 
 // 每块包含的 inode 数量

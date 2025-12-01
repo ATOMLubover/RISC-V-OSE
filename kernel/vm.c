@@ -1,5 +1,7 @@
 #include "defs.h"
 #include "memlayout.h"
+#include "virtio.h"
+#include "fs.h"
 
 /// @brief etext 在 kernel.ld 中定义，表示内核代码段结束位置
 extern char etext[];
@@ -46,11 +48,6 @@ pgtbl_entry_t* walk( pgtbl_addr_t pgtbl, addr_t va, int alloc ) {
 
         // PTE_V 位为 0，表示该页表项无效，尝试分配
         if ( ( alloc == 0 ) || ( pgtbl = ( pgtbl_addr_t ) alloc_page() ) == 0 ) {
-            // when alloc==0 it's normal to encounter missing intermediate
-            // page table entries; suppress noisy logging in that case.
-            // printf( "walk alloc failed for alloc: %d, pgtbl: %x, level: %d\n",
-            //     alloc, pgtbl, level );
-
             // 不允许分配新页表，或者分配失败，返回 0
             return 0;
         }
@@ -77,7 +74,7 @@ u64 walkaddr( pgtbl_addr_t pagetable, u64 va ) {
     if ( va >= MAXVA )
         return 0;
 
-    pte = walk( pagetable, va, 0 );
+    pte = walk( pagetable, ( addr_t ) va, 0 );
 
     if ( pte == 0 )
         return 0;
@@ -200,7 +197,13 @@ pgtbl_addr_t kvm_make( void ) {
         PTE_R | PTE_W
     );
 
-    //printf( "UART mapped.\n" );
+    // 映射 virtio 磁盘设备 MMIO 寄存器区（与 UART 相邻），可读写
+
+    kvm_map(
+        kpgtbl, ( addr_t ) VIRTIO0, ( addr_t ) VIRTIO0,
+        PAGE_SIZE,
+        PTE_R | PTE_W
+    );
 
     // 初始化 kernel text 段，只读、可执行
     kvm_map(
@@ -236,6 +239,10 @@ void kvm_init( void ) {
     kernel_pgtbl = kvm_make();
 
     kvm_init_hart();
+
+    extern int kmem_initialized;
+
+    kmem_initialized = 1;
 }
 
 /// @brief 创建用户空间下的新根页表
@@ -398,6 +405,8 @@ int uvm_copy( pgtbl_addr_t old, pgtbl_addr_t new, u64 size ) {
     return 0;
 }
 
+
+
 // 递归遍历一个源页表，并将所有用户空间的叶子映射复制到目标页表中。
 // 该实现以枚举页表项（PTE）的方式进行，而不是线性扫描虚拟地址范围，
 // 因此对稀疏映射更为容忍。
@@ -476,116 +485,143 @@ int uvm_copy_entire( pgtbl_addr_t src, pgtbl_addr_t dst ) {
 int is_mapped( pgtbl_addr_t pgtbl, addr_t va ) {
     pgtbl_entry_t* pte = walk( pgtbl, va, 0 );
 
-    if ( pte == 0 ) {
+    if ( pte == 0 )
         return 0;
-    }
 
-    if ( *pte & PTE_V ) {
-        return 1;
-    }
-
-    return 0;
+    return ( *pte & PTE_V ) != 0;
 }
 
 u64 vm_fault( pgtbl_addr_t pgtbl, u64 va, int read ) {
     addr_t mem;
 
-    extern struct Process* curr_proc;
-
-    struct Process* p = curr_proc;
-
-    // 确保可以在栈区域内分配
     if ( va >= MAXVA )
         return 0;
 
     va = PAGE_ROUNDDOWN( va );
 
-    if ( is_mapped( pgtbl, va ) ) {
+    if ( is_mapped( pgtbl, ( addr_t ) va ) )
         return 0;
-    }
 
     mem = alloc_page();
-
     if ( mem == 0 )
         return 0;
 
     mem_set( ( void* ) mem, 0, PAGE_SIZE );
 
-    if ( map_pages( p->page_table, va, PAGE_SIZE, mem, PTE_W | PTE_U | PTE_R ) != 0 ) {
+    if ( map_pages( pgtbl, ( addr_t ) va, PAGE_SIZE, mem, PTE_W | PTE_U | PTE_R ) != 0 ) {
         free_page( mem );
-
         return 0;
     }
 
-    return mem;
+    return ( u64 ) mem;
+}
+
+/// @brief 为用户页表在 [oldsz, newsz) 区间按页分配物理内存并建立映射，类似 xv6 的 uvmalloc
+/// @param pgtbl  目标用户页表
+/// @param oldsz  旧的映射上界（字节）
+/// @param newsz  新的映射上界（字节）
+/// @param perm   要设置的 PTE 权限位（不包括 PTE_V）
+/// @return 成功返回新的大小 newsz，失败返回 0
+u64 uvm_alloc_range( pgtbl_addr_t pgtbl, u64 oldsz, u64 newsz, int perm ) {
+    if ( newsz < oldsz ) {
+        return oldsz;
+    }
+
+    oldsz = PAGE_ROUNDUP( oldsz );
+    for ( u64 a = oldsz; a < newsz; a += PAGE_SIZE ) {
+        addr_t mem = alloc_page();
+        if ( mem == 0 ) {
+            uvm_unmap( pgtbl, ( addr_t ) PAGE_ROUNDDOWN( oldsz ), ( a - oldsz ) / PAGE_SIZE, 1 );
+            return 0;
+        }
+        mem_set( mem, 0, PAGE_SIZE );
+        if ( map_pages( pgtbl, ( addr_t ) a, PAGE_SIZE, mem, perm ) < 0 ) {
+            free_page( mem );
+            uvm_unmap( pgtbl, ( addr_t ) PAGE_ROUNDDOWN( oldsz ), ( a - oldsz ) / PAGE_SIZE, 1 );
+            return 0;
+        }
+    }
+
+    return newsz;
+}
+
+/// @brief 将 inode 中从 offset 开始的 sz 字节加载到用户页表 pagetable 的虚拟地址 va 处
+/// @note va 必须已经通过 uvm_alloc_range/uvmalloc 预先映射好
+int load_segment( pgtbl_addr_t pagetable, u64 va, struct Inode* ip, u64 offset, u64 sz ) {
+    u64 i;
+    char buf[PAGE_SIZE];
+
+    for ( i = 0; i < sz; ) {
+        u64 pa_va = va + i;
+        u64 page_off = pa_va % PAGE_SIZE;
+        u64 this_sz = PAGE_SIZE - page_off;
+        if ( this_sz > ( sz - i ) ) {
+            this_sz = sz - i;
+        }
+
+        if ( read_inode( ip, 0, ( u64 ) buf, offset + i, this_sz ) != ( int ) this_sz ) {
+            return -1;
+        }
+
+        if ( copy_k2u( pagetable, ( addr_t ) pa_va, ( addr_t ) buf, this_sz ) != 0 ) {
+            return -1;
+        }
+
+        i += this_sz;
+    }
+
+    return 0;
 }
 
 int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len ) {
-    u64 n;
-    addr_t va0, pa0;
-    pgtbl_entry_t* pte;
-
     while ( len > 0 ) {
-        va0 = PAGE_ROUNDDOWN( ( u64 ) udst );
-
-        if ( va0 >= MAXVA )
+        addr_t va0 = ( addr_t ) PAGE_ROUNDDOWN( ( u64 ) udst );
+        if ( ( u64 ) va0 >= MAXVA )
             return -1;
 
-        pa0 = walkaddr( upgtbl, va0 );
-
+        addr_t pa0 = ( addr_t ) walkaddr( upgtbl, ( u64 ) va0 );
         if ( pa0 == 0 ) {
-            if ( ( pa0 = vm_fault( upgtbl, va0, 0 ) ) == 0 ) {
+            pa0 = ( addr_t ) vm_fault( upgtbl, ( u64 ) va0, 0 );
+            if ( pa0 == 0 )
                 return -1;
-            }
         }
 
-        pte = walk( upgtbl, va0, 0 );
-
-        if ( ( *pte & PTE_W ) == 0 )
+        pgtbl_entry_t* pte = walk( upgtbl, va0, 0 );
+        if ( pte == 0 /* 暂时删除 || ( *pte & PTE_W ) == 0 */ )
             return -1;
 
-        n = PAGE_SIZE - ( udst - va0 );
-
+        u64 n = PAGE_SIZE - ( ( u64 ) udst - ( u64 ) va0 );
         if ( n > len )
             n = len;
 
-        mem_move( ( void* ) ( pa0 + ( udst - va0 ) ), ksrc, n );
+        mem_move( ( void* ) ( ( u64 ) pa0 + ( ( u64 ) udst - ( u64 ) va0 ) ), ksrc, n );
 
-        *( ( u64* ) &len ) -= n;
-        *( ( u64* ) &ksrc ) += n;
-
-        udst = va0 + PAGE_SIZE;
+        len -= n;
+        ksrc = ( addr_t ) ( ( u64 ) ksrc + n );
+        udst = ( addr_t ) ( ( u64 ) va0 + PAGE_SIZE );
     }
 
     return 0;
 }
 
 int copy_u2k( pgtbl_addr_t upgtbl, addr_t kdst, addr_t usrc, u64 len ) {
-    u64 n;
-    u64 va0, pa0;
-
     while ( len > 0 ) {
-        va0 = PAGE_ROUNDDOWN( ( u64 ) usrc );
-
+        u64 va0 = PAGE_ROUNDDOWN( ( u64 ) usrc );
         if ( va0 >= MAXVA )
             return -1;
 
-        // try to translate user VA to physical
-        pa0 = walkaddr( upgtbl, va0 );
-
+        u64 pa0 = walkaddr( upgtbl, va0 );
         if ( pa0 == 0 ) {
-            // page not present, try to fault it in
             pa0 = vm_fault( upgtbl, va0, 0 );
             if ( pa0 == 0 )
                 return -1;
         }
 
-        n = PAGE_SIZE - ( ( u64 ) usrc - va0 );
-
+        u64 n = PAGE_SIZE - ( ( u64 ) usrc - va0 );
         if ( n > len )
             n = len;
 
-        mem_move( ( void* ) kdst, ( void* ) ( ( u64 ) pa0 + ( ( u64 ) usrc - va0 ) ), n );
+        mem_move( ( void* ) kdst, ( void* ) ( pa0 + ( ( u64 ) usrc - va0 ) ), n );
 
         len -= n;
         kdst = ( addr_t ) ( ( u64 ) kdst + n );

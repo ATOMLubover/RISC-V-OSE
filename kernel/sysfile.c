@@ -5,7 +5,63 @@
 #include "proc.h"
 #include "fcntl.h"
 
+// 声明 syscall.c 中的参数获取函数
+int argint( int n, int* ip );
+int argaddr( int n, u64* ip );
+
 extern struct Process* curr_proc;
+
+// 内部辅助函数：在给定路径创建新 inode（若不存在）
+static struct Inode* create( char* path, short type, short major, short minor ) {
+    struct Inode* ip, * dp;
+    char name[DIRSIZ];
+
+    if ( ( dp = nameiparent( path, name ) ) == 0 )
+        return 0;
+
+    inode_lock( dp );
+
+    // 若已存在同名条目
+    if ( ( ip = dirlookup( dp, name, 0 ) ) != 0 ) {
+        iunlock( dp );
+        inode_put( dp );
+        inode_lock( ip );
+        if ( type == T_FILE && ( ip->type == T_FILE || ip->type == T_DIR ) )
+            return ip;
+        inode_put( ip );
+        return 0;
+    }
+
+    // 分配新 inode
+    if ( ( ip = alloc_inode( dp->device, type ) ) == 0 ) {
+        iunlock( dp );
+        inode_put( dp );
+        return 0;
+    }
+
+    inode_lock( ip );
+    ip->major = major;
+    ip->minor = minor;
+    ip->n_link = 1;
+    inode_update( ip );
+
+    // 若是目录，则创建 . 和 ..
+    if ( type == T_DIR ) {
+        dp->n_link++; // for ".."
+        inode_update( dp );
+
+        if ( dirlink( ip, ".", ip->inum ) < 0 || dirlink( ip, "..", dp->inum ) < 0 )
+            panic( "create: dirlink" );
+    }
+
+    if ( dirlink( dp, name, ip->inum ) < 0 )
+        panic( "create: dirlink" );
+
+    iunlock( dp );
+    inode_put( dp );
+
+    return ip;
+}
 
 /// @brief 获取第 n 个系统调用参数并将其解释为文件描述符，返回对应的 `struct File*`
 /// @param n 参数索引
@@ -39,20 +95,6 @@ static int fdalloc( struct File* f ) {
     return -1;
 }
 
-/// @brief 为路径分配一个 inode（暂不把 inode 链接到目录）
-static struct Inode* create( char* path, short type, short major, short minor ) {
-    struct Inode* ip, * dp;
-    char name[DIRSIZ];
-
-    if ( ( dp = namei( "/" ) ) == 0 )
-        // TODO: 正确处理父目录查找
-        return 0;
-
-    // 当前简化：直接在 root 下分配 inode，但不完成目录项链接
-    ip = alloc_inode( ROOTDEV, type );
-    return ip;
-}
-
 /// @brief dup 系统调用：复制文件描述符
 u64 sys_dup( void ) {
     struct File* f;
@@ -77,7 +119,27 @@ u64 sys_read( void ) {
     if ( argfd( 0, 0, &f ) < 0 || argint( 1, &n ) < 0 || argaddr( 2, &p ) < 0 )
         return -1;
 
-    return read_file( f, p, n, 0 );
+    int tot = 0;
+    char buf[BSIZE];
+
+    while ( tot < n ) {
+        int chunk = n - tot;
+        if ( chunk > ( int ) sizeof( buf ) )
+            chunk = sizeof( buf );
+
+        int r = read_file( f, ( addr_t ) buf, chunk, 0 );
+        if ( r < 0 )
+            return -1;
+        if ( r == 0 )
+            break;
+
+        if ( copy_k2u( curr_proc->page_table, ( addr_t ) ( p + tot ), ( addr_t ) buf, r ) != 0 )
+            return -1;
+
+        tot += r;
+    }
+
+    return tot;
 }
 
 /// @brief write 系统调用：向文件写入数据
@@ -89,7 +151,27 @@ u64 sys_write( void ) {
     if ( argfd( 0, 0, &f ) < 0 || argint( 1, &n ) < 0 || argaddr( 2, &p ) < 0 )
         return -1;
 
-    return write_file( f, p, n, 0 );
+    int tot = 0;
+    char buf[BSIZE];
+
+    while ( tot < n ) {
+        int chunk = n - tot;
+        if ( chunk > ( int ) sizeof( buf ) )
+            chunk = sizeof( buf );
+
+        if ( copy_u2k( curr_proc->page_table, ( addr_t ) buf, ( addr_t ) ( p + tot ), chunk ) != 0 )
+            return -1;
+
+        int r = write_file( f, ( addr_t ) buf, chunk, 0 );
+        if ( r < 0 )
+            return -1;
+        if ( r == 0 )
+            break;
+
+        tot += r;
+    }
+
+    return tot;
 }
 
 /// @brief close 系统调用：关闭文件描述符
@@ -99,7 +181,7 @@ u64 sys_close( void ) {
 
     if ( argfd( 0, &fd, &f ) < 0 )
         return -1;
-    
+
     curr_proc->ofile[fd] = 0;
 
     close_file( f );
@@ -113,12 +195,16 @@ u64 sys_open( void ) {
     int fd, omode;
     struct File* f;
     struct Inode* ip;
-    int n;
+    u64 n;
 
-    argaddr( 0, ( u64* ) &n ); // pointer to string
+    argaddr( 0, &n ); // pointer to string
     // fetch string from user
-    if ( copy_u2k( curr_proc->page_table, ( addr_t ) path, ( addr_t ) n, 128 ) != 0 )
+    // TODO: implement fetchstr properly. For now assume copy_u2k works for string if we copy max length.
+    // But copy_u2k copies fixed length. If string is shorter, it's fine as long as we check null terminator.
+    if ( copy_u2k( curr_proc->page_table, ( addr_t ) path, ( addr_t ) n, 128 ) < 0 )
         return -1;
+    // Ensure null termination
+    path[127] = 0;
 
     argint( 1, &omode );
 

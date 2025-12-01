@@ -132,9 +132,30 @@ u64 user_trap() {
     // save user program counter.
     curr_proc->trapframe->epc = read_sepc();
 
-    int scause = read_scause();
+    u64 scause = read_scause();
 
-    if ( scause == 8 ) {
+    // First, let device interrupt handler try to handle device interrupts
+    // (timer, external, etc). If it returns >= 0, the interrupt was handled
+    // and we should not treat it as an unexpected trap that kills the process.
+    if ( handle_device_intr( scause ) != -1 ) {
+        if ( is_killed( curr_proc ) )
+            kexit( -1 );
+
+        if ( is_killed( curr_proc ) )
+            kexit( -1 );
+
+        prepare_return();
+
+        if ( is_killed( curr_proc ) )
+            kexit( -1 );
+
+        u64 satp = MAKE_SATP( curr_proc->page_table );
+        return satp;
+    }
+
+    int scause_int = ( int ) scause;
+
+    if ( scause_int == 8 ) {
         // 系统调用
         // 调试信息太噪，运行时会干扰用户输出，暂时注释掉
         // printf( "user_trap: syscall from pid %d, scause: %x\n", curr_proc->pid, scause );
@@ -152,8 +173,8 @@ u64 user_trap() {
 
         syscall();
 
-    } else if ( ( read_scause() == 15 || read_scause() == 13 ) &&
-        vm_fault( curr_proc->page_table, read_stval(), ( read_scause() == 13 ) ? 1 : 0 ) != 0 ) {
+    } else if ( ( scause_int == 15 || scause_int == 13 ) &&
+        vm_fault( curr_proc->page_table, read_stval(), ( scause_int == 13 ) ? 1 : 0 ) != 0 ) {
         //printf( "user_trap: page fault handled for pid %d at va 0x%x\n",
         //    curr_proc->pid, read_stval() );
     } else {

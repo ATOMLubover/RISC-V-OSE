@@ -41,8 +41,11 @@ void before_userret( void ) {
     addr_t trampoline_userret = TRAMPOLINE + ( userret - trampoline );
 
     // 调试信息太噪，注释掉
-    // printf( "before_userret: calling trampoline userret with satp=0x%x, epc=0x%x, sp=0x%x\n",
-    //    satp, curr_proc->trapframe->epc, curr_proc->trapframe->sp );
+    printf( "[proc] before_userret satp=0x%x epc=0x%x sp=0x%x pid=%d\n",
+        ( unsigned int ) satp,
+        ( unsigned int ) curr_proc->trapframe->epc,
+        ( unsigned int ) curr_proc->trapframe->sp,
+        ( int ) curr_proc->pid );
 
     ( ( void ( * )( u64 ) ) trampoline_userret )( satp );
 }
@@ -54,7 +57,7 @@ struct Process* init_proc;
 /// @brief 初始化进程表，将所有进程结构体标记为 UNUSED 状态
 void process_init() {
     for ( int i = 0; i < NPROC; i++ ) {
-        // printf( "process_init: initializing process at %d\n", i );
+        // printf( "[proc] process_init slot=%d\n", i );
 
         struct Process* proc = &processes[i];
 
@@ -108,7 +111,7 @@ pgtbl_addr_t alloc_proc_pgtbl( struct Process* p ) {
         return 0;
     }
 
-    // printf( "alloc_proc_pgtbl: allocated new page table for pid %d\n", p->pid );
+    printf( "[proc] alloc_proc_pgtbl new pt pid=%d\n", ( int ) p->pid );
 
     // 静态映射 trampoline 代码段
     if ( map_pages(
@@ -124,7 +127,7 @@ pgtbl_addr_t alloc_proc_pgtbl( struct Process* p ) {
         return 0;
     }
 
-    // printf( "alloc_proc_pgtbl: mapped trampoline for pid %d\n", p->pid );
+    printf( "[proc] alloc_proc_pgtbl mapped trampoline pid=%d\n", ( int ) p->pid );
 
     // 映射本进程的 trapframe
     if ( map_pages(
@@ -142,22 +145,22 @@ pgtbl_addr_t alloc_proc_pgtbl( struct Process* p ) {
         return 0;
     }
 
-    // printf( "alloc_proc_pgtbl: mapped trapframe for pid %d\n", p->pid );
+    printf( "[proc] alloc_proc_pgtbl mapped trapframe pid=%d\n", ( int ) p->pid );
 
     return pgtbl;
 }
 /// @brief 释放一个进程页表
 /// @param pgtbl
 void free_proc_pgtbl( pgtbl_addr_t pgtbl, u64 size ) {
-    // printf( "free_proc_pgtbl: freeing process page table\n" );
+    printf( "[proc] free_proc_pgtbl start\n" );
 
     uvm_unmap( pgtbl, ( u64 ) TRAMPOLINE, 1, 0 );
 
-    // printf( "free_proc_pgtbl: unmapped trampoline\n" );
+    printf( "[proc] free_proc_pgtbl unmapped trampoline\n" );
 
     uvm_unmap( pgtbl, ( u64 ) TRAPFRAME, 1, 0 );
 
-    // printf( "free_proc_pgtbl: unmapped trapframe\n" );
+    printf( "[proc] free_proc_pgtbl unmapped trapframe\n" );
 
     // 额外确保用户栈区域也被解除映射（防止 mem_size 未包含栈时遗留叶节点）
     uvm_unmap( pgtbl, ( addr_t ) USER_STACK_BASE, USER_STACK_SIZE / PAGE_SIZE, 1 );
@@ -226,7 +229,7 @@ int init_process( struct Process* proc ) {
 /// @brief 分配一个新的进程结构体
 /// @return 返回分配到的进程结构体指针，分配失败则返回 0
 struct Process* alloc_process( void ) {
-    // printf( "alloc_process: called\n" );
+    printf( "[proc] alloc_process called\n" );
 
     // 从静态的 processes 数组中分配一个进程结构体
     for ( int i = 0; i < NPROC; i++ ) {
@@ -241,7 +244,7 @@ struct Process* alloc_process( void ) {
         }
     }
 
-    // printf( "alloc_process: no available process slots\n" );
+    printf( "[proc] alloc_process no slots\n" );
 
     return 0;
 }
@@ -255,13 +258,14 @@ void user_init() {
 
     curr_proc = init_proc;
 
-    // printf( "user_init: allocated init_proc with pid %d\n", init_proc->pid );
+    printf( "[proc] user_init allocated pid=%d\n", ( int ) init_proc->pid );
 
-    if ( kexec( 0, 0 ) != 0 ) {
-        panic( "user_init: kexec" );
+    // 仅从文件系统执行 /init，不再支持内置镜像回退
+    if ( kexec( "/init.elf", 0 ) != 0 ) {
+        panic( "user_init: kexec /init.elf failed" );
     }
 
-    // printf( "user_init: kexec succeeded for init_proc\n" );
+    printf( "[proc] user_init kexec /init.elf success pid=%d\n", init_proc->pid );
 
     curr_proc = 0;
 
@@ -431,7 +435,7 @@ void kexit( int status ) {
     p->state = ZOMBIE;
 
     // 唤醒父进程以便其回收资源
-    // printf( "kexit: pid=%d exiting, wakeup parent pid=%d\n", p->pid, p->parent ? p->parent->pid : 0 );
+    printf( "[proc] kexit pid=%d parent=%d\n", p->pid, p->parent ? p->parent->pid : -1 );
     wakeup( ( void* ) p->parent );
 
     // 切换到调度器

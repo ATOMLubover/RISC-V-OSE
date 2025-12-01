@@ -38,14 +38,12 @@ void argaddr( int n, u64* ip ) {
 }
 
 u64 syscall_fork() {
-    // debug: syscall entry
-    // printf( "syscall_fork: called by pid %d\n", curr_proc->pid );
-
+    printf( "[syscall] fork by pid=%d\n", curr_proc->pid );
     return ( u64 ) kfork();
 }
 
 u64 syscall_exit() {
-    // printf( "syscall_exit: called by pid %d\n", curr_proc->pid );
+    printf( "[syscall] exit by pid=%d\n", curr_proc->pid );
 
     int status;
 
@@ -57,7 +55,7 @@ u64 syscall_exit() {
 }
 
 u64 syscall_wait() {
-    // printf( "syscall_wait: called by pid %d\n", curr_proc->pid );
+    printf( "[syscall] wait by pid=%d\n", curr_proc->pid );
 
     u64* status;
 
@@ -67,7 +65,7 @@ u64 syscall_wait() {
 }
 
 u64 syscall_getpid() {
-    // printf( "syscall_getpid: returning pid %d\n", curr_proc->pid );
+    printf( "[syscall] getpid pid=%d\n", curr_proc->pid );
 
     return ( u64 ) curr_proc->pid;
 }
