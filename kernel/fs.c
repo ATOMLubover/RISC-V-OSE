@@ -100,7 +100,7 @@ struct Inode* alloc_inode( u16 dev, short type ) {
         if ( dip->type == 0 ) { // a free inode
             mem_set( ( void* ) dip, 0, sizeof( *dip ) );
             dip->type = type;
-            log_write( bp ); // mark it allocated on the disk
+            log_write( bp ); // mark it allocated on the Disk
             buf_release( bp );
             return inode_get( dev, inum );
         }
@@ -337,13 +337,16 @@ struct Inode* dirlookup( struct Inode* dp, char* name, u64* poff ) {
 
     printf( "[fs] dirlookup start name='%s' dp.inum=%d size=%d\n",
         name, ( int ) dp->inum, ( int ) dp->size );
+
     for ( off = 0; off < dp->size; off += sizeof( de ) ) {
         if ( read_inode( dp, 0, ( u64 ) &de, off, sizeof( de ) ) != sizeof( de ) )
             panic( "dirlookup read" );
         if ( de.inum == 0 )
             continue;
+
         printf( "[fs] dirlookup at off=%d found inum=%d name='%s'\n",
             ( int ) off, ( int ) de.inum, de.name );
+
         if ( namecmp( name, de.name ) == 0 ) {
             // entry matches path element
             if ( poff )

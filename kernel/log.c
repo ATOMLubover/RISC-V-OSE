@@ -25,6 +25,8 @@ void log_init( int dev ) {
     log.outstanding = 0;
     log.committing = 0;
 
+    // recover_from_log();
+
     // 读取日志头来确定日志状态，这里简化处理，假设启动时日志为空
     printf( "[boot] log_init: log_start=%d n_log=%d\n",
         ( int ) sb.log_start, ( int ) sb.n_log );
