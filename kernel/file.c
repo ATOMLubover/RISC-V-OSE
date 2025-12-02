@@ -49,9 +49,9 @@ void close_file( struct File* f ) {
     f->type = FILE_NONE;
 
     if ( ff.type == FILE_INODE ) {
-        // begin_op();
+        begin_op();
         inode_put( ff.ip );
-        // end_op();
+        end_op();
     }
 }
 
@@ -69,10 +69,14 @@ int read_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
         return -1;
 
     if ( f->type == FILE_INODE ) {
+        begin_op();
         inode_lock( f->ip );
+        printf( "[read_file] inode size=%d off=%d len=%d\n",
+            ( int ) f->ip->size, ( int ) f->off, ( int ) len );
         if ( ( r = read_inode( f->ip, 0, ( u64 ) addr, f->off, len ) ) > 0 )
             f->off += r;
         iunlock( f->ip );
+        end_op();
     }
     return r;
 }
@@ -88,12 +92,12 @@ int write_file( struct File* f, addr_t addr, u64 len, u64 offset_ignored ) {
         return -1;
 
     if ( f->type == FILE_INODE ) {
-        // begin_op();
+        begin_op();
         inode_lock( f->ip );
         if ( ( r = write_inode( f->ip, 0, ( u64 ) addr, f->off, len ) ) > 0 )
             f->off += r;
         iunlock( f->ip );
-        // end_op();
+        end_op();
     }
     return r;
 }

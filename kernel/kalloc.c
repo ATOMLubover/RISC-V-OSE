@@ -136,19 +136,19 @@ addr_t alloc_page() {
         return 0;
     }
 
-    // 如果还有空闲内存，则为 kmem 后移一个 entry
-    if ( kmem_initialized ) {
-        printf( "[kalloc] alloc_page context: &kmem=%p kmem.head=%p\n", ( void* ) &kmem, ( void* ) kmem.head );
-    }
+    // // 如果还有空闲内存，则为 kmem 后移一个 entry
+    // if ( kmem_initialized ) {
+    //     printf( "[kalloc] alloc_page context: &kmem=%p kmem.head=%p\n", ( void* ) &kmem, ( void* ) kmem.head );
+    // }
 
     kmem.head = b->next;
 
     // 将该页内存置 5，防止有残留数据和野指针
     mem_set( b, 5, PAGE_SIZE );
 
-    if ( kmem_initialized ) {
-        printf( "[kalloc] alloc_page returning pa=%p\n", ( void* ) b );
-    }
+    // if ( kmem_initialized ) {
+    //     printf( "[kalloc] alloc_page returning pa=%p\n", ( void* ) b );
+    // }
 
     pmem_alloc_cnt--;
 

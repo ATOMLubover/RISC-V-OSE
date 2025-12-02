@@ -104,6 +104,14 @@ void buf_init( void );
 // 文件系统初始化
 void fs_init( void );
 void file_init( void );
+void inode_init( void );
+
+// 日志系统函数
+struct Buf;
+void log_init( int dev );
+void begin_op( void );
+void end_op( void );
+void log_write( struct Buf* bp );
 
 #define assert(expr) \
     do { \

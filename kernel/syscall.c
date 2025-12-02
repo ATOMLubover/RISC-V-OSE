@@ -29,12 +29,14 @@ static u64 argraw( int n ) {
     return -1;
 }
 
-void argint( int n, int* ip ) {
+int argint( int n, int* ip ) {
     *ip = argraw( n );
+    return 0;
 }
 
-void argaddr( int n, u64* ip ) {
+int argaddr( int n, u64* ip ) {
     *ip = argraw( n );
+    return 0;
 }
 
 u64 syscall_fork() {

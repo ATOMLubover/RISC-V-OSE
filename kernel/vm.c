@@ -7,6 +7,9 @@
 extern char etext[];
 extern char trampoline[];
 
+// 静态缓冲区，避免在栈上分配大数组导致栈溢出
+static char vm_load_buf[PAGE_SIZE];
+
 /// @brief kernel_pgtbl 是内核的根页表
 pgtbl_addr_t kernel_pgtbl;
 
@@ -549,7 +552,6 @@ u64 uvm_alloc_range( pgtbl_addr_t pgtbl, u64 oldsz, u64 newsz, int perm ) {
 /// @note va 必须已经通过 uvm_alloc_range/uvmalloc 预先映射好
 int load_segment( pgtbl_addr_t pagetable, u64 va, struct Inode* ip, u64 offset, u64 sz ) {
     u64 i;
-    char buf[PAGE_SIZE];
 
     for ( i = 0; i < sz; ) {
         u64 pa_va = va + i;
@@ -559,11 +561,11 @@ int load_segment( pgtbl_addr_t pagetable, u64 va, struct Inode* ip, u64 offset, 
             this_sz = sz - i;
         }
 
-        if ( read_inode( ip, 0, ( u64 ) buf, offset + i, this_sz ) != ( int ) this_sz ) {
+        if ( read_inode( ip, 0, ( u64 ) vm_load_buf, offset + i, this_sz ) != ( int ) this_sz ) {
             return -1;
         }
 
-        if ( copy_k2u( pagetable, ( addr_t ) pa_va, ( addr_t ) buf, this_sz ) != 0 ) {
+        if ( copy_k2u( pagetable, ( addr_t ) pa_va, ( addr_t ) vm_load_buf, this_sz ) != 0 ) {
             return -1;
         }
 
@@ -574,6 +576,8 @@ int load_segment( pgtbl_addr_t pagetable, u64 va, struct Inode* ip, u64 offset, 
 }
 
 int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len ) {
+    printf( "[copy_k2u] udst=%d ksrc=%d len=%d\n", ( int ) ( u64 ) udst, ( int ) ( u64 ) ksrc, ( int ) len );
+
     while ( len > 0 ) {
         addr_t va0 = ( addr_t ) PAGE_ROUNDDOWN( ( u64 ) udst );
         if ( ( u64 ) va0 >= MAXVA )
@@ -594,11 +598,12 @@ int copy_k2u( pgtbl_addr_t upgtbl, addr_t udst, addr_t ksrc, u64 len ) {
         if ( n > len )
             n = len;
 
-        mem_move( ( void* ) ( ( u64 ) pa0 + ( ( u64 ) udst - ( u64 ) va0 ) ), ksrc, n );
+        u64 dst_pa = ( u64 ) pa0 + ( ( u64 ) udst - ( u64 ) va0 );
+        mem_move( ( void* ) dst_pa, ksrc, n );
 
         len -= n;
         ksrc = ( addr_t ) ( ( u64 ) ksrc + n );
-        udst = ( addr_t ) ( ( u64 ) va0 + PAGE_SIZE );
+        udst = ( addr_t ) ( ( u64 ) udst + n );
     }
 
     return 0;
@@ -625,7 +630,7 @@ int copy_u2k( pgtbl_addr_t upgtbl, addr_t kdst, addr_t usrc, u64 len ) {
 
         len -= n;
         kdst = ( addr_t ) ( ( u64 ) kdst + n );
-        usrc = ( addr_t ) ( va0 + PAGE_SIZE );
+        usrc = ( addr_t ) ( ( u64 ) usrc + n );
     }
 
     return 0;

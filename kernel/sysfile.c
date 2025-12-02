@@ -11,7 +11,12 @@ int argaddr( int n, u64* ip );
 
 extern struct Process* curr_proc;
 
+// 静态缓冲区，避免在内核栈上分配大数组导致栈溢出
+static char sysfile_buf[BSIZE];
+static char sysfile_path[128];  // 用于 sys_open 的路径缓冲区
+
 // 内部辅助函数：在给定路径创建新 inode（若不存在）
+// 注意：调用者需要在外层管理 begin_op/end_op
 static struct Inode* create( char* path, short type, short major, short minor ) {
     struct Inode* ip, * dp;
     char name[DIRSIZ];
@@ -26,8 +31,9 @@ static struct Inode* create( char* path, short type, short major, short minor ) 
         iunlock( dp );
         inode_put( dp );
         inode_lock( ip );
-        if ( type == T_FILE && ( ip->type == T_FILE || ip->type == T_DIR ) )
+        if ( type == T_FILE && ( ip->type == T_FILE || ip->type == T_DIR ) ) {
             return ip;
+        }
         inode_put( ip );
         return 0;
     }
@@ -116,24 +122,24 @@ u64 sys_read( void ) {
     int n;
     u64 p;
 
-    if ( argfd( 0, 0, &f ) < 0 || argint( 1, &n ) < 0 || argaddr( 2, &p ) < 0 )
+    // 参数顺序：a0=fd, a1=buf, a2=n
+    if ( argfd( 0, 0, &f ) < 0 || argaddr( 1, &p ) < 0 || argint( 2, &n ) < 0 )
         return -1;
 
     int tot = 0;
-    char buf[BSIZE];
 
     while ( tot < n ) {
         int chunk = n - tot;
-        if ( chunk > ( int ) sizeof( buf ) )
-            chunk = sizeof( buf );
+        if ( chunk > ( int ) sizeof( sysfile_buf ) )
+            chunk = sizeof( sysfile_buf );
 
-        int r = read_file( f, ( addr_t ) buf, chunk, 0 );
+        int r = read_file( f, ( addr_t ) sysfile_buf, chunk, 0 );
         if ( r < 0 )
             return -1;
         if ( r == 0 )
             break;
 
-        if ( copy_k2u( curr_proc->page_table, ( addr_t ) ( p + tot ), ( addr_t ) buf, r ) != 0 )
+        if ( copy_k2u( curr_proc->page_table, ( addr_t ) ( p + tot ), ( addr_t ) sysfile_buf, r ) != 0 )
             return -1;
 
         tot += r;
@@ -148,21 +154,21 @@ u64 sys_write( void ) {
     int n;
     u64 p;
 
-    if ( argfd( 0, 0, &f ) < 0 || argint( 1, &n ) < 0 || argaddr( 2, &p ) < 0 )
+    // 参数顺序：a0=fd, a1=buf, a2=n
+    if ( argfd( 0, 0, &f ) < 0 || argaddr( 1, &p ) < 0 || argint( 2, &n ) < 0 )
         return -1;
 
     int tot = 0;
-    char buf[BSIZE];
 
     while ( tot < n ) {
         int chunk = n - tot;
-        if ( chunk > ( int ) sizeof( buf ) )
-            chunk = sizeof( buf );
+        if ( chunk > ( int ) sizeof( sysfile_buf ) )
+            chunk = sizeof( sysfile_buf );
 
-        if ( copy_u2k( curr_proc->page_table, ( addr_t ) buf, ( addr_t ) ( p + tot ), chunk ) != 0 )
+        if ( copy_u2k( curr_proc->page_table, ( addr_t ) sysfile_buf, ( addr_t ) ( p + tot ), chunk ) != 0 )
             return -1;
 
-        int r = write_file( f, ( addr_t ) buf, chunk, 0 );
+        int r = write_file( f, ( addr_t ) sysfile_buf, chunk, 0 );
         if ( r < 0 )
             return -1;
         if ( r == 0 )
@@ -191,7 +197,6 @@ u64 sys_close( void ) {
 
 /// @brief open 系统调用：打开或创建文件并返回文件描述符
 u64 sys_open( void ) {
-    char path[128]; // MAXPATH
     int fd, omode;
     struct File* f;
     struct Inode* ip;
@@ -201,24 +206,32 @@ u64 sys_open( void ) {
     // fetch string from user
     // TODO: implement fetchstr properly. For now assume copy_u2k works for string if we copy max length.
     // But copy_u2k copies fixed length. If string is shorter, it's fine as long as we check null terminator.
-    if ( copy_u2k( curr_proc->page_table, ( addr_t ) path, ( addr_t ) n, 128 ) < 0 )
+    if ( copy_u2k( curr_proc->page_table, ( addr_t ) sysfile_path, ( addr_t ) n, 128 ) < 0 )
         return -1;
     // Ensure null termination
-    path[127] = 0;
+    sysfile_path[127] = 0;
 
     argint( 1, &omode );
 
+    begin_op();
+
     if ( omode & O_CREATE ) {
-        ip = create( path, T_FILE, 0, 0 );
-        if ( ip == 0 )
+        // create() 内部不再调用 begin_op/end_op，由调用者管理
+        ip = create( sysfile_path, T_FILE, 0, 0 );
+        if ( ip == 0 ) {
+            end_op();
             return -1;
+        }
     } else {
-        if ( ( ip = namei( path ) ) == 0 )
+        if ( ( ip = namei( sysfile_path ) ) == 0 ) {
+            end_op();
             return -1;
+        }
         inode_lock( ip );
         if ( ip->type == T_DIR && omode != O_RDONLY ) {
             iunlock( ip );
             inode_put( ip );
+            end_op();
             return -1;
         }
     }
@@ -228,6 +241,7 @@ u64 sys_open( void ) {
             close_file( f );
         iunlock( ip );
         inode_put( ip );
+        end_op();
         return -1;
     }
 
@@ -249,6 +263,7 @@ u64 sys_open( void ) {
     }
 
     iunlock( ip );
+    end_op();
 
     return fd;
 }

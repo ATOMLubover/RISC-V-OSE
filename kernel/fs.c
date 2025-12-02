@@ -2,6 +2,7 @@
 #include "file.h"
 #include "bio.h"
 #include "defs.h"
+#include "log.h"
 
 void itrunc( struct Inode* ip );
 
@@ -44,7 +45,7 @@ static u64 alloc_block( u64 dev ) {
             m = 1 << ( bi % 8 );
             if ( ( bp->data[bi / 8] & m ) == 0 ) { // Is block free?
                 bp->data[bi / 8] |= m;  // Mark block in use.
-                buf_write( bp );
+                log_write( bp );
                 buf_release( bp );
                 zero_block( dev, b + bi );
                 return b + bi;
@@ -70,7 +71,7 @@ static void free_block( int dev, u64 b ) {
     if ( ( bp->data[bi / 8] & m ) == 0 )
         panic( "freeing free block" );
     bp->data[bi / 8] &= ~m;
-    buf_write( bp );
+    log_write( bp );
     buf_release( bp );
 }
 
@@ -99,7 +100,7 @@ struct Inode* alloc_inode( u16 dev, short type ) {
         if ( dip->type == 0 ) { // a free inode
             mem_set( ( void* ) dip, 0, sizeof( *dip ) );
             dip->type = type;
-            buf_write( bp ); // mark it allocated on the disk
+            log_write( bp ); // mark it allocated on the disk
             buf_release( bp );
             return inode_get( dev, inum );
         }
@@ -123,7 +124,7 @@ void inode_update( struct Inode* ip ) {
     dip->n_link = ip->n_link;
     dip->size = ip->size;
     mem_move( dip->addrs, ip->addrs, sizeof( ip->addrs ) );
-    buf_write( bp );
+    log_write( bp );
     buf_release( bp );
 }
 
@@ -221,7 +222,7 @@ static u64 bmap( struct Inode* ip, u64 bn ) {
         a = ( u64* ) bp->data;
         if ( ( addr = a[bn] ) == 0 ) {
             a[bn] = addr = alloc_block( ip->device );
-            buf_write( bp );
+            log_write( bp );
         }
         buf_release( bp );
         return addr;
@@ -257,8 +258,10 @@ int read_inode( struct Inode* ip, int user_dst, u64 dst, u64 off, u64 n ) {
         if ( n - tot < m )
             m = n - tot;
         mem_move( ( void* ) dst, bp->data + ( off % BSIZE ), m );
+
         buf_release( bp );
     }
+
     return n;
 }
 
@@ -283,7 +286,7 @@ int write_inode( struct Inode* ip, int user_src, u64 src, u64 off, u64 n ) {
         if ( n - tot < m )
             m = n - tot;
         mem_move( bp->data + ( off % BSIZE ), ( void* ) src, m );
-        buf_write( bp );
+        log_write( bp );
         buf_release( bp );
     }
 
@@ -503,6 +506,11 @@ void fs_init() {
     inode_init();
 
     printf( "[boot] fs inode cache initialized\n" );
+
+    // 初始化日志系统
+    log_init( ROOTDEV );
+
+    printf( "[boot] fs log system initialized\n" );
 
     // 初始化文件表
     file_init();

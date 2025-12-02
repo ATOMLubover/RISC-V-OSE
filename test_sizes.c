@@ -1,33 +1,23 @@
 #include <stdio.h>
 
-typedef unsigned long long u64;
-typedef unsigned short u16;
+#define LOGBLOCKS 30
 
-#define BSIZE 4096
-#define NDIRECT 12
-
-struct DiskInode {
-    u16 type;
-    u16 major;
-    u16 minor;
-    u16 n_link;
-    u64 size;
-    u64 addrs[NDIRECT + 1];
-    u64 pad;
+struct LogHeader {
+    int n;
+    int block[LOGBLOCKS];
 };
 
-#define DIRSIZ 14
-struct DirEntry {
-    u16 inum;
-    char name[DIRSIZ];
+struct Log {
+    int start;
+    int outstanding;
+    int committing;
+    int dev;
+    struct LogHeader lh;
 };
 
 int main() {
-    printf( "BSIZE = %d\n", BSIZE );
-    printf( "sizeof(struct DiskInode) = %lu\n", sizeof( struct DiskInode ) );
-    printf( "sizeof(struct DirEntry) = %lu\n", sizeof( struct DirEntry ) );
-    printf( "BSIZE %% sizeof(DiskInode) = %d\n", BSIZE % sizeof( struct DiskInode ) );
-    printf( "BSIZE %% sizeof(DirEntry) = %d\n", BSIZE % sizeof( struct DirEntry ) );
-    printf( "IPB = %lu\n", BSIZE / sizeof( struct DiskInode ) );
+    printf("sizeof(struct LogHeader) = %lu\n", sizeof(struct LogHeader));
+    printf("sizeof(struct Log) = %lu\n", sizeof(struct Log));
+    printf("LOGBLOCKS = %d\n", LOGBLOCKS);
     return 0;
 }

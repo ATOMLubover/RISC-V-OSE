@@ -33,6 +33,7 @@ KERNEL_SRCS = \
 	kernel/bio.c \
 	kernel/fs.c \
 	kernel/file.c \
+	kernel/log.c \
 	kernel/virtio_disk.c \
 	kernel/sysfile.c
 

@@ -120,6 +120,9 @@ u64 xlong( u64 x ) {
     return y;
 }
 
+// 前向声明
+static void balloc_mark( u32 bno );
+
 /// @brief mkfs 主程序：创建一个简单的文件系统镜像 fs.img
 int main( int argc, char* argv[] ) {
     int i;
@@ -162,6 +165,11 @@ int main( int argc, char* argv[] ) {
     // 分配位图缓存
     bitmap = ( unsigned char* ) calloc( nbitmap * BSIZE, 1 );
     if ( !bitmap ) { perror( "calloc bitmap" ); exit( 1 ); }
+
+    // 标记所有元数据块为已使用（boot, super, log, inodes, bitmap）
+    for ( i = 0; i < nmeta; i++ ) {
+        balloc_mark( i );
+    }
 
     for ( i = 0; i < FSSIZE; i++ )
         wsect( i, zeroes );
